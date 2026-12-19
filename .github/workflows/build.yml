@@ -43,7 +43,7 @@ jobs:
         run: pyinstaller --onefile --name TwinPortSyncPro twinport.py
       - name: Smoke test
         run: ./dist/TwinPortSyncPro --version || ./dist/TwinPortSyncPro.exe --version
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: TwinPortSyncPro-${{ matrix.name }}
           path: dist/
