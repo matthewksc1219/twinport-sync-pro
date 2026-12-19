@@ -1,0 +1,18 @@
+name: pages-webapp
+# 只限手動觸發；公開部署待 Kenny 批准。私人倉庫 Pages 需付費計劃或改公開。
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: github-pages
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with: {path: webapp}
+      - uses: actions/deploy-pages@v4
