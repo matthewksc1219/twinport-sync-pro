@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https: http:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<title>雙向檔站 TwinPort Sync Pro</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div>
+    <h1 id="appTitle">雙向檔站 TwinPort Sync Pro</h1>
+    <p id="tagline"></p>
+  </div>
+  <div class="header-actions">
+    <select id="langSel" aria-label="Language">
+      <option value="zh-Hant">繁體中文</option>
+      <option value="zh-Hans">简体中文</option>
+      <option value="en">English</option>
+    </select>
+    <button id="modeBtn" class="big-btn"></button>
+  </div>
+</header>
+<p id="offlineNote" class="note"></p>
+<p id="limitNote" class="note warn"></p>
+<main>
+  <nav id="sideNav" aria-label="Sections">
+    <button data-section="compare" class="nav-btn active"></button>
+    <button data-section="jobs" class="nav-btn"></button>
+    <button data-section="webdav" class="nav-btn"></button>
+    <button data-section="ftp" class="nav-btn"></button>
+    <button data-section="history" class="nav-btn"></button>
+    <button data-section="settings" class="nav-btn"></button>
+  </nav>
+  <section id="detail">
+    <div class="panel" data-panel="compare">
+      <h2 data-i18n="compare"></h2>
+      <div class="pick-grid">
+        <label class="pick-card"><span data-i18n="pick_left"></span>
+          <input type="file" id="leftFiles" multiple>
+          <span class="pick-count" id="leftCount"></span></label>
+        <label class="pick-card"><span data-i18n="pick_right"></span>
+          <input type="file" id="rightFiles" multiple>
+          <span class="pick-count" id="rightCount"></span></label>
+      </div>
+      <p class="hint">經「檔案」App 多選檔案，或拖放檔案入嚟。桌面 Chrome／Edge 支援資料夾揀選時會自動啟用。</p>
+      <div class="row">
+        <select id="syncMode"><option value="mirror">鏡像 Mirror</option>
+          <option value="update">更新 Update</option><option value="two_way">雙向 Two-way</option></select>
+        <select id="compareBy"><option value="time_size">時間＋大小</option>
+          <option value="hash">SHA-256 雜湊</option><option value="size">只看大小</option></select>
+        <button id="previewBtn" class="big-btn primary"></button>
+        <button id="dupBtn" class="big-btn"></button>
+        <button id="manifestBtn" class="big-btn"></button>
+        <button id="exportPlanBtn" class="big-btn"></button>
+      </div>
+      <div id="planOut" class="output" aria-live="polite"></div>
+    </div>
+    <div class="panel hidden" data-panel="jobs">
+      <h2 data-i18n="jobs_sites"></h2>
+      <p class="hint">工作與站點設定只存本機，匯出永遠剔除密碼／Key；匯入嘅工作唔會自動執行。</p>
+      <div class="row">
+        <label class="file-btn"><span data-i18n="import_config"></span>
+          <input type="file" id="importFile" accept=".xml,.json,.ffs_gui,.ffs_batch"></label>
+        <button id="exportJobsBtn" class="big-btn"></button>
+      </div>
+      <div id="jobsOut" class="output"></div>
+    </div>
+    <div class="panel hidden" data-panel="webdav">
+      <h2>WebDAV</h2>
+      <p class="hint" id="corsNote"></p>
+      <label><span data-i18n="host"></span><input id="davUrl" type="url" placeholder="https://example.com/dav/" autocomplete="off"></label>
+      <label><span data-i18n="username"></span><input id="davUser" autocomplete="username"></label>
+      <label><span data-i18n="password"></span><input id="davPass" type="password" autocomplete="current-password"></label>
+      <div class="row">
+        <button id="davConnect" class="big-btn primary"></button>
+        <label class="file-btn"><span data-i18n="upload"></span><input type="file" id="davUploadFile"></label>
+      </div>
+      <div id="davOut" class="output"></div>
+    </div>
+    <div class="panel hidden" data-panel="ftp">
+      <h2 data-i18n="ftp_note"></h2>
+      <p class="note warn" id="ftpLimit"></p>
+      <p>FTP／FTPS／SFTP 需要原始網絡連線，瀏覽器做唔到，亦唔會用第三方代理轉傳你嘅檔案或密碼。請匯出桌面工作檔，喺桌面版執行；或者開啟桌面版「iPad 控制台」，用 iPad 觸發已儲存工作。</p>
+      <button id="exportDesktopBtn" class="big-btn primary"></button>
+    </div>
+    <div class="panel hidden" data-panel="history">
+      <h2 data-i18n="history"></h2>
+      <div id="historyOut" class="output"></div>
+    </div>
+    <div class="panel hidden" data-panel="settings">
+      <h2 data-i18n="settings"></h2>
+      <label><span data-i18n="font"></span>
+        <select id="fontSel"><option value="normal">標準</option><option value="large">大</option><option value="xlarge">特大</option></select></label>
+      <label class="check"><input type="checkbox" id="contrastChk"><span data-i18n="high_contrast"></span></label>
+      <label class="check"><input type="checkbox" id="focusChk"><span data-i18n="focus"></span></label>
+      <label class="check"><input type="checkbox" id="churchChk"><span data-i18n="church"></span></label>
+      <h3 data-i18n="install_title"></h3>
+      <p id="installSteps" class="install-steps"></p>
+      <h3 data-i18n="storage"></h3>
+      <p id="storageOut"></p>
+      <p id="backupReminder" class="hint"></p>
+      <h3 data-i18n="ai"></h3>
+      <p class="hint">最多 5 個 Agent 槽；建議本地／免費優先。Key 只存今次工作階段，傳送前先預覽並遮蔽路徑；無 Key 全部功能照用。</p>
+      <div id="aiSlots"></div>
+    </div>
+  </section>
+</main>
+<div id="adSlot" class="ad hidden"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+TwinPort Sync Pro — 授權草稿（正式發布前由 Kenny 確認）
+
+Copyright (c) 2026 Kenny
+
+本程式現階段為私人試點，未公開授權。正式發布前將選定授權（建議評估
+GPL-3.0 或專有授權配合付費版），並完成商標／域名查核、商業登記與稅務處理。
+
+第三方可選依賴（用戶自行安裝，各自授權）：
+- paramiko（LGPL-2.1）— SFTP
+- cryptography（Apache-2.0 OR BSD-3-Clause）— 加密保險庫
+- keyring（MIT）— OS 憑證庫
+- segno（BSD）— QR code（可選）
+核心程式只用 Python 標準庫。設計只借鑑同類產品模式，不抄程式碼、品牌或圖示。

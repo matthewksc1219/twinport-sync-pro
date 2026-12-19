@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.twinport-part
+docs/screenshots/*.png
+*.zip
+*.sha256
+manifest.json
