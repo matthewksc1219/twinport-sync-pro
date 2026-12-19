@@ -23,11 +23,12 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     needs: test
     strategy:
+      fail-fast: false
       matrix:
         include:
           - {os: windows-latest, name: windows}
-          - {os: macos-14, name: macos-apple-silicon}
-          - {os: macos-13, name: macos-intel}
+          - {os: macos-15, name: macos-apple-silicon}
+          - {os: macos-15-intel, name: macos-intel}
           - {os: ubuntu-latest, name: linux}
     runs-on: ${{ matrix.os }}
     steps:
