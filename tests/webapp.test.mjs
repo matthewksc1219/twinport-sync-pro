@@ -3,7 +3,8 @@ import assert from "node:assert";
 import {readFileSync} from "node:fs";
 import {checkI18n, classify, planStats, findDuplicates, manifestText, verifyManifest,
         sha256Hex, escapeHtml, stripSecrets, redact, parseFileZilla, parseFreeFileSync,
-        adVisible, desktopJobFile} from "../webapp/core.js";
+        adVisible, desktopJobFile, healthPreflight, conflictEntries, conflictPreview,
+        s3SiteConfig, parseS3Sites} from "../webapp/core.js";
 
 test("三語完整性", () => assert.deepEqual(checkI18n(), []));
 test("比較分類：新增", () => {
@@ -86,4 +87,38 @@ test("密碼唔入 localStorage", () => {
   const app = readFileSync(new URL("../webapp/app.js", import.meta.url), "utf8");
   assert.equal(/localStorage\.setItem\([^)]*pass/i.test(app), false);
   assert.ok(app.includes("sessionStorage"));
+});
+
+test("v1.1 健康預檢：健康高分", () => {
+  const r = healthPreflight({leftCount:3, rightCount:0, plan:[{category:"new",size:10}]});
+  assert.ok(r.score >= 90); assert.equal(r.safeToRun, true);
+});
+test("v1.1 健康預檢：大量刪除扣分", () => {
+  const plan = Array.from({length:150}, (_,i)=>({category:"delete",action:"delete_r",rel:"f"+i,size:1}));
+  const r = healthPreflight({leftCount:0, rightCount:150, plan});
+  assert.equal(r.safeToRun, false);
+  assert.ok(r.checks.some(c=>c.key==="check_delete"&&c.status==="fail"));
+});
+test("v1.1 衝突引導：較新者", () => {
+  const plan = [{category:"conflict", rel:"a.txt", size:5}];
+  const entries = conflictEntries(plan, [{rel:"a.txt",size:5,mtime:5000}],
+                                  [{rel:"a.txt",size:5,mtime:1000}]);
+  assert.equal(conflictPreview(entries, "newer")[0].effective, "keep_left");
+  assert.equal(conflictPreview(entries, "keep_both")[0].effective, "keep_both");
+});
+test("v1.1 S3 設定匯出剔除 secret", () => {
+  const cfg = s3SiteConfig({bucket:"b", region:"ap-east-1",
+    access_key:"AK", secret_key:"SK", session_token:"ST"});
+  const text = JSON.stringify(cfg);
+  assert.equal(text.includes("SK"), false);
+  assert.equal(text.includes("AK"), false);
+  assert.equal(cfg.bucket, "b");
+});
+test("v1.1 S3 設定匯入剔除 secret", () => {
+  const sites = parseS3Sites([{protocol:"s3", bucket:"b", secret_key:"SK"}]);
+  assert.equal(sites.length, 1);
+  assert.equal(JSON.stringify(sites).includes("SK"), false);
+});
+test("v1.1 stripSecrets 剔除 S3 secret", () => {
+  assert.deepEqual(stripSecrets({secret_key:"x", access_key:"y", bucket:"b"}), {bucket:"b"});
 });
