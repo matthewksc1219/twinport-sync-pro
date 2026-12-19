@@ -1,6 +1,7 @@
 import {t, classify, planStats, findDuplicates, manifestText, sha256Hex,
         parseFileZilla, parseFreeFileSync, stripSecrets, escapeHtml, adVisible,
-        desktopJobFile, redact} from "./core.js";
+        desktopJobFile, redact, healthPreflight, conflictEntries, conflictPreview,
+        s3SiteConfig, parseS3Sites} from "./core.js";
 
 const $ = id => document.getElementById(id);
 const settings = JSON.parse(localStorage.getItem("twinport-settings") || "{}");
@@ -30,7 +31,7 @@ function applyI18n(){
   $("installSteps").textContent = L("install_steps");
   $("backupReminder").textContent = L("backup_reminder");
   document.querySelectorAll("[data-i18n]").forEach(el => el.textContent = L(el.dataset.i18n));
-  const navKeys = {compare:"compare", jobs:"jobs_sites", webdav:"webdav", ftp:"ftp_note", history:"history", settings:"settings"};
+  const navKeys = {compare:"compare", jobs:"jobs_sites", health:"health", webdav:"webdav", ftp:"ftp_note", history:"history", settings:"settings"};
   document.querySelectorAll(".nav-btn").forEach(b => b.textContent = L(navKeys[b.dataset.section]));
   $("previewBtn").textContent = L("preview");
   $("dupBtn").textContent = L("duplicates");
@@ -39,6 +40,11 @@ function applyI18n(){
   $("exportJobsBtn").textContent = L("export_desktop");
   $("exportDesktopBtn").textContent = L("export_desktop");
   $("davConnect").textContent = L("connect");
+  $("healthBtn").textContent = L("health");
+  $("conflictBtn").textContent = L("preview");
+  $("exportConflictBtn").textContent = L("export_plan");
+  $("exportS3Btn").textContent = L("export_s3");
+  [...$("conflictChoice").options].forEach(o => o.textContent = L(o.value === "newer" ? "keep_newer" : o.value));
   $("adSlot").textContent = L("ad_demo");
   $("adSlot").classList.toggle("hidden", !adVisible(settings));
   document.body.className = `font-${settings.fontScale}` +
@@ -176,7 +182,16 @@ $("importFile").addEventListener("change", async e => {
     const text = await file.text();
     if (file.name.endsWith(".json")){
       const data = stripSecrets(JSON.parse(text));
-      jobs = Array.isArray(data) ? data : jobs;
+      const s3Sites = parseS3Sites(data);
+      if (s3Sites.length){
+        sites = [...sites.filter(s => s.protocol !== "s3"), ...s3Sites];
+        const s = s3Sites[0];
+        $("s3Endpoint").value = s.endpoint || ""; $("s3Region").value = s.region || "us-east-1";
+        $("s3Bucket").value = s.bucket || "";
+        $("s3Out").textContent = L("s3_cloud") + "：" + (s.bucket || "");
+      } else {
+        jobs = Array.isArray(data) ? data : jobs;
+      }
     } else if (text.includes("<Server>")){
       sites = parseFileZilla(text);
     } else {
@@ -258,3 +273,36 @@ if ("serviceWorker" in navigator){
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }
 applyI18n(); renderJobs();
+
+// v1.1.0 健康預檢／衝突引導／S3 設定（secret 只存工作階段記憶體，匯出剔除）
+let lastConflictPreview = [];
+$("healthBtn").addEventListener("click", () => {
+  const report = healthPreflight({leftCount: leftEntries.length,
+    rightCount: rightEntries.length, plan: lastPlan,
+    plainHttp: $("s3Endpoint").value.startsWith("http://")});
+  const icon = {pass:"✅", warn:"🟡", fail:"🛑"};
+  $("healthOut").innerHTML =
+    `<div><strong>${escapeHtml(L("health_score"))} ${report.score}/100　${escapeHtml(L(report.verdictKey))}</strong></div>` +
+    report.checks.map(c => `<div>${icon[c.status]} ${escapeHtml(L(c.key))}` +
+      `${c.deduct ? " (-" + c.deduct + ")" : ""}：${escapeHtml(c.detail)}</div>`).join("");
+  saveHistory({kind:"health", stats:{score:report.score}});
+});
+$("conflictBtn").addEventListener("click", () => {
+  const entries = conflictEntries(lastPlan, leftEntries, rightEntries);
+  lastConflictPreview = conflictPreview(entries, $("conflictChoice").value);
+  $("conflictOut").innerHTML = lastConflictPreview.length
+    ? lastConflictPreview.map(s => `<div>• ${escapeHtml(s.rel)}：${escapeHtml(L(s.effective === "newer" ? "keep_newer" : s.effective))}</div>`).join("")
+    : "—";
+});
+$("exportConflictBtn").addEventListener("click", () =>
+  download("conflict-plan.json", JSON.stringify(stripSecrets({conflicts:lastConflictPreview}), null, 2), "application/json"));
+$("exportS3Btn").addEventListener("click", () => {
+  const endpoint = $("s3Endpoint").value.trim();
+  if (endpoint.startsWith("http://") &&
+      !confirm("警告：HTTP 未加密，建議改用 HTTPS。仍然匯出設定？")) return;
+  const config = s3SiteConfig({endpoint, region:$("s3Region").value.trim(),
+    bucket:$("s3Bucket").value.trim()});
+  // access/secret 故意唔入匯出檔；只留喺今次工作階段輸入框
+  download("twinport-s3-site.json", JSON.stringify([config], null, 2), "application/json");
+  $("s3Out").textContent = L("export_s3") + "：" + config.bucket;
+});

@@ -33,6 +33,7 @@
   <nav id="sideNav" aria-label="Sections">
     <button data-section="compare" class="nav-btn active"></button>
     <button data-section="jobs" class="nav-btn"></button>
+    <button data-section="health" class="nav-btn"></button>
     <button data-section="webdav" class="nav-btn"></button>
     <button data-section="ftp" class="nav-btn"></button>
     <button data-section="history" class="nav-btn"></button>
@@ -71,6 +72,30 @@
         <button id="exportJobsBtn" class="big-btn"></button>
       </div>
       <div id="jobsOut" class="output"></div>
+    </div>
+    <div class="panel hidden" data-panel="health">
+      <h2 data-i18n="health"></h2>
+      <p class="hint" data-i18n="delta_note"></p>
+      <div class="row"><button id="healthBtn" class="big-btn primary"></button></div>
+      <div id="healthOut" class="output" aria-live="polite"></div>
+      <h3 data-i18n="conflict_center"></h3>
+      <div class="row">
+        <select id="conflictChoice">
+          <option value="keep_both"></option><option value="keep_left"></option>
+          <option value="keep_right"></option><option value="newer"></option>
+        </select>
+        <button id="conflictBtn" class="big-btn"></button>
+        <button id="exportConflictBtn" class="big-btn"></button>
+      </div>
+      <div id="conflictOut" class="output"></div>
+      <h3 data-i18n="s3_cloud"></h3>
+      <label><span data-i18n="s3_endpoint"></span><input id="s3Endpoint" type="url" placeholder="s3.example.com" autocomplete="off"></label>
+      <label><span data-i18n="s3_region"></span><input id="s3Region" value="us-east-1" autocomplete="off"></label>
+      <label><span data-i18n="s3_bucket"></span><input id="s3Bucket" autocomplete="off"></label>
+      <label><span data-i18n="s3_access"></span><input id="s3Access" type="password" autocomplete="off"></label>
+      <label><span data-i18n="s3_secret"></span><input id="s3Secret" type="password" autocomplete="off"></label>
+      <div class="row"><button id="exportS3Btn" class="big-btn primary"></button></div>
+      <div id="s3Out" class="output"></div>
     </div>
     <div class="panel hidden" data-panel="webdav">
       <h2>WebDAV</h2>
