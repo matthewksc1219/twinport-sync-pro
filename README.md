@@ -1,4 +1,4 @@
-# 雙向檔站 TwinPort Sync Pro v1.0.0
+# 雙向檔站 TwinPort Sync Pro v1.0.1
 
 同步、備份、FTP 傳輸一站搞掂。類似 FreeFileSync + FileZilla，另加 iPad WebApp
 同桌面 iPad 控制台。工作名，正式商標／域名／社交未查核。

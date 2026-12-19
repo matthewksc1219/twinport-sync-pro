@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 import twinport_security as sec
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 APP_NAME = "雙向檔站 TwinPort Sync Pro"
 VERSION_DIR = ".twinport-versions"
 STATE_DIR_NAME = ".twinport"

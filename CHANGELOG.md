@@ -1,4 +1,8 @@
 # Changelog
+## 1.0.1 (2026-12-19)
+- 修復 Windows 打包圖示腳本中文輸出編碼（UTF-8 reconfigure）。
+- GitHub Actions macOS runner 更新：macos-14 已退役，改用 macos-15（Apple Silicon）
+  與 macos-15-intel（Intel）；打包矩陣 fail-fast 關閉，單一平台失敗不取消其他平台。
 ## 1.0.0 (2026-12-19)
 - 同步引擎：雙向／鏡像／更新／自訂、時間大小／雜湊／大小比較、預覽分類、
   移動改名偵測、過濾器、版本保留還原、衝突副本、原子複製、傳後校驗。
