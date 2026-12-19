@@ -79,7 +79,7 @@ def main():
     digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
     (out_dir / "TwinPortSyncPro.zip.sha256").write_text(
         f"{digest}  TwinPortSyncPro.zip\n", encoding="utf-8")
-    manifest = {"name": "TwinPortSyncPro", "version": "1.0.0",
+    manifest = {"name": "TwinPortSyncPro", "version": "1.0.1",
                 "zip_sha256": digest, "files": files}
     (out_dir / "TwinPortSyncPro.manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")

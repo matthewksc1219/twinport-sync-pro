@@ -1,6 +1,10 @@
 # -*- coding: utf-8 -*-
 """生成圖示：SVG + 多尺寸 PNG（純標準庫，唔使 Pillow）。設計：深海綠圓角底、雙向箭嘴。"""
-import struct, zlib
+import struct, sys, zlib
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
 from pathlib import Path
 
 SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
