@@ -12,13 +12,15 @@ from datetime import datetime, timedelta
 from pathlib import Path
 import twinport_security as sec
 
-VERSION = "1.0.1"
+VERSION = "1.1.0"
 APP_NAME = "雙向檔站 TwinPort Sync Pro"
 VERSION_DIR = ".twinport-versions"
 STATE_DIR_NAME = ".twinport"
 IGNORE_PRESETS = [".git/*", "node_modules/*", "__pycache__/*", "*.tmp", "*.part",
                   ".DS_Store", "Thumbs.db", "desktop.ini", ".twinport/*", ".twinport-versions/*"]
-SECRET_KEYS = {"password", "passwd", "pass", "api_key", "apikey", "key", "token", "secret", "private_key"}
+SECRET_KEYS = {"password", "passwd", "pass", "api_key", "apikey", "key", "token", "secret",
+               "private_key", "secret_key", "access_key", "session_token",
+               "aws_secret_access_key", "aws_access_key_id", "aws_session_token"}
 
 # ---------- 工具 ----------
 def now_iso():
@@ -75,7 +77,8 @@ def find_name_collisions(rels):
 
 def strip_secrets(obj):
     if isinstance(obj, dict):
-        return {k: strip_secrets(v) for k, v in obj.items() if k.lower() not in SECRET_KEYS}
+        return {k: strip_secrets(v) for k, v in obj.items()
+                if k.lower() not in SECRET_KEYS and not k.lower().endswith("secret_key")}
     if isinstance(obj, list):
         return [strip_secrets(v) for v in obj]
     return obj
@@ -105,7 +108,7 @@ def eta_seconds(done, total, elapsed):
 # ---------- 資料模型 ----------
 @dataclass
 class FileEntry:
-    rel: str; size: int = 0; mtime: float = 0.0; is_dir: bool = False; hash: str = ""
+    rel: str; size: int = 0; mtime: float = 0.0; is_dir: bool = False; hash: str = ""; etag: str = ""
     def sig(self):
         return {"size": self.size, "mtime": round(self.mtime, 3), "hash": self.hash}
 
@@ -161,6 +164,8 @@ class Job:
     schedule_interval_min: int = 0; schedule_daily: str = ""
     mass_overwrite_count: int = 100; mass_overwrite_ratio: float = 0.5
     source_readonly: bool = False; health_check: bool = True
+    use_delta: bool = True; delta_block_kb: int = 256; delta_min_mb: int = 1
+    conflict_policy: str = "copy"   # copy keep_left keep_right keep_both newer
     def to_dict(self, strip=True):
         d = asdict(self)
         return strip_secrets(d) if strip else d
@@ -285,19 +290,28 @@ class Site:
     remote_path: str = "/"; group: str = ""; passive: bool = True
     remember_password: bool = False; key_file: str = ""; verify_cert: bool = True
     cert_fingerprint: str = ""  # 自簽憑證逐站點釘選（用戶核對指紋後先填）
+    # S3 相容雲端（v1.1.0）：access/secret/session 只存工作階段或保險庫，永不寫入設定檔
+    endpoint: str = ""; region: str = "us-east-1"; bucket: str = ""
+    access_key: str = ""; secret_key: str = ""; session_token: str = ""
+    s3_path_style: bool = False; multipart: bool = True; multipart_threshold_mb: int = 16
     def default_port(self):
         return self.port or {"ftp":21,"ftps":21,"ftps_implicit":990,"sftp":22,"webdav":80,"webdavs":443}.get(self.protocol, 21)
     def to_dict(self, strip=True):
         # 保安：密碼永不寫入設定檔；記住密碼只可經 OS 憑證庫／加密保險庫
         d = asdict(self)
-        d.pop("password", None)
+        for secret_field in ("password", "access_key", "secret_key", "session_token"):
+            d.pop(secret_field, None)
         return d
     @classmethod
     def from_dict(cls, d):
         known = {f for f in cls.__dataclass_fields__}
         return cls(**{k: v for k, v in (d or {}).items() if k in known})
     def plain_warning(self):
-        return self.protocol in ("ftp", "webdav")
+        if self.protocol in ("ftp", "webdav"):
+            return True
+        if self.protocol == "s3" and self.endpoint.lower().startswith("http://"):
+            return True   # S3 預設 HTTPS；HTTP endpoint 明文警告
+        return False
 
 def parse_mlsd_line(line):
     # type=file;size=123;modify=20260101000000; name
@@ -723,6 +737,15 @@ def endpoint_from_spec(spec, sites=None):
     if "://" in spec:
         u = urllib.parse.urlparse(spec)
         proto = u.scheme.lower()
+        if proto == "s3":
+            # s3://bucket/prefix；憑證只由環境變數／保險庫／互動輸入，禁止放 URL
+            if u.username or u.password:
+                raise ValueError("保安：S3 憑證禁止放喺 URL，請用環境變數 AWS_ACCESS_KEY_ID／AWS_SECRET_ACCESS_KEY 或保險庫。")
+            site = Site(name=spec, protocol="s3", bucket=u.hostname or "",
+                        remote_path=urllib.parse.unquote(u.path or "/"),
+                        region=os.environ.get("AWS_REGION", "us-east-1"),
+                        endpoint=os.environ.get("AWS_ENDPOINT_URL", ""))
+            return endpoint_from_site(site)
         if proto in ("ftp", "ftps", "sftp", "webdav", "webdavs", "http", "https"):
             if proto == "http": proto = "webdav"
             if proto == "https": proto = "webdavs"
@@ -740,6 +763,8 @@ def endpoint_from_site(site, **kw):
         return WebDAVEndpoint(site)
     if site.protocol == "sftp":
         return SFTPEndpoint(site, **kw)
+    if site.protocol == "s3":
+        return S3Endpoint(site, **kw)
     raise ValueError(f"未知協定：{site.protocol}")
 
 # ---------- 同步計劃 ----------
@@ -884,6 +909,30 @@ def check_mass_delete(job, items, total_existing, confirmed=False):
 def version_stamp():
     return datetime.now().strftime("%Y%m%d-%H%M%S")
 
+def _version_dst(ep, rel, stamp):
+    dst = f"{VERSION_DIR}/{stamp}/{rel}"
+    counter = 1
+    while ep.exists(dst):
+        stem, ext = os.path.splitext(rel)
+        dst = f"{VERSION_DIR}/{stamp}/{stem}-{counter}{ext}"
+        counter += 1
+    return dst
+
+def version_before_overwrite(job, src_ep, dst_ep, rel, stamp):
+    """覆蓋前保留舊版。delta 適用時用 clone/複製保留，唔搬走目標，
+    等 delta 可以重用未變更區塊；其餘情況照舊搬入版本區。"""
+    min_bytes = max(1, int(getattr(job, "delta_min_mb", 1))) * 1024 * 1024
+    if (getattr(job, "use_delta", True) and src_ep.is_local and dst_ep.is_local
+            and dst_ep.exists(rel)
+            and safe_join(dst_ep.root, rel).stat().st_size >= min_bytes):
+        dst_rel = _version_dst(dst_ep, rel, stamp)
+        target = safe_join(dst_ep.root, dst_rel)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not _try_clone(safe_join(dst_ep.root, rel), target):
+            shutil.copyfile(safe_join(dst_ep.root, rel), target)
+        return dst_rel
+    return move_to_versions(dst_ep, rel, stamp)
+
 def move_to_versions(ep, rel, stamp=None):
     stamp = stamp or version_stamp()
     dst = f"{VERSION_DIR}/{stamp}/{rel}"
@@ -949,6 +998,17 @@ def _copy_with_retry(src_ep, dst_ep, rel, job, verify=True):
     last_err = None
     for attempt in range(job.retries + 1):
         try:
+            # v1.1.0 區塊級 delta：本機→本機大檔更新只寫變更區塊
+            if (getattr(job, "use_delta", True) and src_ep.is_local and dst_ep.is_local):
+                src_path, dst_path = safe_join(src_ep.root, rel), safe_join(dst_ep.root, rel)
+                min_bytes = max(1, int(getattr(job, "delta_min_mb", 1))) * 1024 * 1024
+                if dst_path.exists() and src_path.stat().st_size >= min_bytes:
+                    stats = delta_copy_file(
+                        src_path, dst_path,
+                        block_size=max(16, int(getattr(job, "delta_block_kb", 256))) * 1024,
+                        verify=bool(job.verify))
+                    dst_ep.last_delta = {"rel": rel, **stats}
+                    return stats["src_size"]
             src_tree_entry = None
             with src_ep.read_stream(rel) as stream:
                 data = stream.read()
@@ -1020,7 +1080,7 @@ def execute_plan(job, left_ep, right_ep, items, confirmed_mass_delete=False,
             raise PermissionError("來源唯讀模式：唔容許寫入／刪除來源檔案。")
     stamp = version_stamp()
     result = {"job": job.name, "started": now_iso(), "done": [], "failed": [],
-              "bytes": 0, "conflicts": [], "versions": []}
+              "bytes": 0, "conflicts": [], "versions": [], "delta": []}
     started = time.monotonic()
     for item in items:
         if emergency_stop is not None:
@@ -1030,11 +1090,13 @@ def execute_plan(job, left_ep, right_ep, items, confirmed_mass_delete=False,
         try:
             if item.action == "copy_lr":
                 if job.versioning and right_ep.exists(item.rel):
-                    result["versions"].append(move_to_versions(right_ep, item.rel, stamp))
+                    result["versions"].append(
+                        version_before_overwrite(job, left_ep, right_ep, item.rel, stamp))
                 result["bytes"] += _copy_with_retry(left_ep, right_ep, item.rel, job)
             elif item.action == "copy_rl":
                 if job.versioning and left_ep.exists(item.rel):
-                    result["versions"].append(move_to_versions(left_ep, item.rel, stamp))
+                    result["versions"].append(
+                        version_before_overwrite(job, right_ep, left_ep, item.rel, stamp))
                 result["bytes"] += _copy_with_retry(right_ep, left_ep, item.rel, job)
             elif item.action == "delete_r":
                 if job.versioning:
@@ -1051,13 +1113,26 @@ def execute_plan(job, left_ep, right_ep, items, confirmed_mass_delete=False,
             elif item.action == "rename_l":
                 left_ep.rename(item.rename_from, item.rel)
             elif item.action == "conflict":
-                # 保留兩邊：右邊版本改名做衝突副本，左邊版本複製過去
-                conflict_rel = _conflict_name(item.rel)
-                if right_ep.exists(item.rel):
-                    right_ep.rename(item.rel, conflict_rel)
-                if left_ep.exists(item.rel):
-                    result["bytes"] += _copy_with_retry(left_ep, right_ep, item.rel, job)
-                result["conflicts"].append({"rel": item.rel, "conflict_copy": conflict_rel})
+                policy = getattr(job, "conflict_policy", "copy")
+                if policy in ("keep_left", "keep_right", "keep_both", "newer"):
+                    entry = collect_conflicts([item], left_ep, right_ep)[0]
+                    resolved = resolve_conflicts(job, left_ep, right_ep, [entry],
+                                                 default_choice=policy, state_dir=state_dir)
+                    if resolved["failed"]:
+                        raise IOError(resolved["failed"][0]["error"])
+                    result["conflicts"].append({"rel": item.rel, "policy": policy,
+                                                "undo_ids": resolved["undo_ids"]})
+                else:
+                    # 預設保留兩邊：右邊版本改名做衝突副本，左邊版本複製過去
+                    conflict_rel = _conflict_name(item.rel)
+                    if right_ep.exists(item.rel):
+                        right_ep.rename(item.rel, conflict_rel)
+                    if left_ep.exists(item.rel):
+                        result["bytes"] += _copy_with_retry(left_ep, right_ep, item.rel, job)
+                    result["conflicts"].append({"rel": item.rel, "conflict_copy": conflict_rel})
+            for ep in (left_ep, right_ep):
+                if getattr(ep, "last_delta", None):
+                    result["delta"].append(ep.last_delta); ep.last_delta = None
             result["done"].append(item.to_dict())
         except Exception as e:
             result["failed"].append({"rel": item.rel, "action": item.action, "error": str(e)})
@@ -1127,6 +1202,9 @@ def report_markdown(result):
     if result.get("conflicts"):
         lines.append("## 衝突（已保留副本）")
         lines += [f"- {c['rel']} → {c['conflict_copy']}" for c in result["conflicts"]] + [""]
+    if result.get("delta"):
+        saved = sum(d.get("saved_bytes", 0) for d in result["delta"])
+        lines.append(f"- 區塊級 delta：{len(result['delta'])} 個大檔，節省寫入 {human_size(saved)}")
     if result.get("failed"):
         lines.append("## 失敗")
         lines += [f"- {f['rel']}：{f['error']}" for f in result["failed"]] + [""]
@@ -1611,3 +1689,715 @@ def default_state_dir():
     else:
         base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
     return base / "TwinPortSyncPro"
+
+# ---------- v1.1.0：S3 相容雲端（標準庫 SigV4，零第三方依賴）----------
+# 憑證只存工作階段／保險庫／環境變數；secret 永不寫入設定檔、報告或匯出。
+# endpoint 預設 HTTPS（AWS 官方）；自訂 HTTP endpoint 會警告（plain_warning）。
+# 真雲端未驗：以本機 mock HTTP server 測試簽名與流程，唔扮真雲端已驗。
+import hmac as _hmac
+from datetime import timezone as _timezone
+
+class S3Error(Exception):
+    def __init__(self, message, status=0, code=""):
+        super().__init__(sec.redact(message)); self.status = status; self.code = code
+
+def _sigv4_signing_key(secret, date_stamp, region, service="s3"):
+    def _h(key, msg):
+        return _hmac.new(key, msg.encode("utf-8"), hashlib.sha256).digest()
+    k = _h(("AWS4" + secret).encode("utf-8"), date_stamp)
+    k = _h(k, region); k = _h(k, service); k = _h(k, "aws4_request")
+    return k
+
+def sigv4_authorization(method, url, query, headers, payload_hash,
+                        access_key, secret_key, region, service="s3", now=None):
+    """AWS Signature Version 4 簽名（純標準庫）。回傳要加嘅 headers dict。
+    headers 必須已含 host；簽名計算唔會記錄 secret。"""
+    now = now or datetime.now(_timezone.utc)
+    amz_date = now.strftime("%Y%m%dT%H%M%SZ")
+    date_stamp = now.strftime("%Y%m%d")
+    signed = dict(headers)
+    signed["x-amz-content-sha256"] = payload_hash
+    signed["x-amz-date"] = amz_date
+    canon_headers = "".join(f"{k.lower()}:{str(signed[k]).strip()}\n"
+                            for k in sorted(signed, key=str.lower))
+    signed_names = ";".join(sorted((k.lower() for k in signed)))
+    canon_query = "&".join(
+        f"{urllib.parse.quote(str(k), safe='-_.~')}={urllib.parse.quote(str(v), safe='-_.~')}"
+        for k, v in sorted((query or {}).items()))
+    canon_uri = urllib.parse.urlparse(url).path or "/"
+    canon_req = "\n".join([method.upper(), canon_uri, canon_query,
+                           canon_headers, signed_names, payload_hash])
+    scope = f"{date_stamp}/{region}/{service}/aws4_request"
+    string_to_sign = "\n".join(["AWS4-HMAC-SHA256", amz_date, scope,
+                                hashlib.sha256(canon_req.encode("utf-8")).hexdigest()])
+    signature = _hmac.new(_sigv4_signing_key(secret_key, date_stamp, region, service),
+                          string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+    signed["Authorization"] = (
+        f"AWS4-HMAC-SHA256 Credential={access_key}/{scope}, "
+        f"SignedHeaders={signed_names}, Signature={signature}")
+    return signed
+
+class S3Endpoint(Endpoint):
+    """S3 相容物件儲存端點：ListObjectsV2／GET／PUT／DELETE／Multipart／Copy。
+    可作同步嘅左或右端（本機↔S3 鏡像／更新／雙向計劃照用 build_plan）。"""
+    def __init__(self, site: Site, opener=None, clock=None):
+        self.site = site
+        self.region = site.region or os.environ.get("AWS_REGION", "us-east-1")
+        self.bucket = site.bucket or site.host
+        if not self.bucket:
+            raise ValueError("S3 站點未設定 bucket。")
+        self.access_key = site.access_key or os.environ.get("AWS_ACCESS_KEY_ID", "")
+        self._secret = site.secret_key or os.environ.get("AWS_SECRET_ACCESS_KEY", "")
+        self._session_token = site.session_token or os.environ.get("AWS_SESSION_TOKEN", "")
+        self.prefix = (site.remote_path or "/").strip("/")
+        if self.prefix:
+            self.prefix += "/"
+        endpoint = (site.endpoint or "").rstrip("/")
+        self.http_warning = endpoint.lower().startswith("http://")
+        if endpoint:
+            self.base = endpoint
+            self.path_style = True if site.s3_path_style else True  # 自訂 endpoint 用 path-style 最相容
+        else:
+            self.base = f"https://s3.{self.region}.amazonaws.com"
+            self.path_style = bool(site.s3_path_style)
+        self.label = f"s3://{self.bucket}/{self.prefix}"
+        self._opener = opener
+        self._clock = clock
+        self.part_size_bytes = 8 * 1024 * 1024   # Multipart 分段大小（測試可調細）
+        self.warnings = []
+        if self.http_warning:
+            self.warnings.append("警告：S3 endpoint 用 HTTP 明文，憑證簽名同檔案冇加密傳輸，建議改用 HTTPS。")
+    def _url_for_key(self, key):
+        quoted = urllib.parse.quote(key, safe="/-_.~")
+        if self.path_style:
+            return f"{self.base}/{urllib.parse.quote(self.bucket, safe='-_.~')}/{quoted}"
+        host = f"https://{self.bucket}.s3.{self.region}.amazonaws.com"
+        return f"{host}/{quoted}"
+    def _bucket_url(self):
+        if self.path_style:
+            return f"{self.base}/{urllib.parse.quote(self.bucket, safe='-_.~')}"
+        return f"https://{self.bucket}.s3.{self.region}.amazonaws.com"
+    def _key(self, rel):
+        return self.prefix + safe_remote_rel(rel)
+    def _request(self, method, url, query=None, data=None, extra_headers=None):
+        if not self.access_key or not self._secret:
+            raise S3Error("S3 憑證未提供：請喺工作階段輸入，或用環境變數 "
+                          "AWS_ACCESS_KEY_ID／AWS_SECRET_ACCESS_KEY，或由保險庫載入。")
+        payload = data or b""
+        payload_hash = hashlib.sha256(payload).hexdigest()
+        parsed = urllib.parse.urlparse(url)
+        headers = {"host": parsed.netloc}
+        for k, v in (extra_headers or {}).items():
+            headers[k.lower()] = v
+        if self._session_token:
+            headers["x-amz-security-token"] = self._session_token
+        signed = sigv4_authorization(method, url, query, headers, payload_hash,
+                                     self.access_key, self._secret, self.region,
+                                     now=self._clock() if self._clock else None)
+        full_url = url
+        if query:
+            full_url += "?" + "&".join(
+                urllib.parse.quote(str(k), safe="-_.~") if v == "" else
+                f"{urllib.parse.quote(str(k), safe='-_.~')}={urllib.parse.quote(str(v), safe='-_.~')}"
+                for k, v in sorted(query.items()))
+        req = urllib.request.Request(full_url, data=data if method in ("PUT", "POST") else None,
+                                     method=method)
+        for k, v in signed.items():
+            if k.lower() != "host":
+                req.add_header(k, v)
+        if data is not None:
+            req.add_header("Content-Length", str(len(payload)))
+        opener = self._opener or (lambda r: urllib.request.urlopen(r, timeout=60))
+        try:
+            with opener(req) as resp:
+                body = resp.read() or b""
+                status = getattr(resp, "status", 200) or 200
+                resp_headers = {k.lower(): v for k, v in dict(resp.headers).items()}
+        except urllib.error.HTTPError as e:
+            body = e.read() or b""
+            code, message = "", ""
+            try:
+                root = ET.fromstring(body)
+                code = root.findtext("Code", "") or ""
+                message = root.findtext("Message", "") or ""
+            except Exception:
+                message = body[:200].decode("utf-8", "replace")
+            raise S3Error(f"S3 {method} 失敗 HTTP {e.code} {code}：{message}",
+                          status=e.code, code=code)
+        return status, resp_headers, body
+    def list_tree(self):
+        out = {}
+        token = ""
+        while True:
+            query = {"list-type": "2", "prefix": self.prefix, "max-keys": "1000"}
+            if token:
+                query["continuation-token"] = token
+            _st, _h, body = self._request("GET", self._bucket_url(), query=query)
+            root = ET.fromstring(body)
+            ns = {"s": "http://s3.amazonaws.com/doc/2006-03-01/"}
+            def findall(tag):
+                found = root.findall(f"s:{tag}", ns)
+                return found if found else root.findall(tag)
+            def findtext(el, tag):
+                v = el.findtext(f"s:{tag}", "", ns)
+                return v if v else (el.findtext(tag, "") or "")
+            for contents in findall("Contents"):
+                key = findtext(contents, "Key")
+                if not key or key.endswith("/"):
+                    continue
+                rel = key[len(self.prefix):] if key.startswith(self.prefix) else key
+                if not rel:
+                    continue
+                size = int(findtext(contents, "Size") or 0)
+                etag = (findtext(contents, "ETag") or "").strip('"')
+                mtime = 0.0
+                lm = findtext(contents, "LastModified")
+                for fmt in ("%Y-%m-%dT%H:%M:%S.%fZ", "%Y-%m-%dT%H:%M:%SZ"):
+                    try:
+                        mtime = datetime.strptime(lm, fmt).replace(
+                            tzinfo=_timezone.utc).timestamp(); break
+                    except (ValueError, TypeError):
+                        pass
+                out[rel] = FileEntry(rel, size, mtime, etag=etag)
+            truncated = ""
+            for tag in ("IsTruncated",):
+                els = findall(tag)
+                truncated = (els[0].text or "") if els else ""
+            if truncated.lower() != "true":
+                break
+            tokens = findall("NextContinuationToken")
+            token = (tokens[0].text or "") if tokens else ""
+            if not token:
+                break
+        return out
+    def list_dir(self, rel=""):
+        rel = safe_remote_rel(rel)
+        tree = self.list_tree()
+        prefix = (rel + "/") if rel else ""
+        seen, out = set(), []
+        for key, entry in sorted(tree.items()):
+            if prefix and not key.startswith(prefix):
+                continue
+            rest = key[len(prefix):]
+            if "/" in rest:
+                folder = rest.split("/", 1)[0]
+                if folder not in seen:
+                    seen.add(folder)
+                    out.append(FileEntry(folder, 0, 0, is_dir=True))
+            else:
+                out.append(FileEntry(rest, entry.size, entry.mtime, etag=entry.etag))
+        return out
+    def head(self, rel):
+        _st, headers, _b = self._request("HEAD", self._url_for_key(self._key(rel)))
+        return {"size": int(headers.get("content-length", 0) or 0),
+                "etag": (headers.get("etag", "") or "").strip('"'),
+                "last_modified": headers.get("last-modified", "")}
+    def exists(self, rel):
+        try:
+            self.head(rel); return True
+        except S3Error as e:
+            if e.status == 404:
+                return False
+            raise
+    def read_stream(self, rel):
+        _st, _h, body = self._request("GET", self._url_for_key(self._key(rel)))
+        return io.BytesIO(body)
+    def download_to(self, rel, local_path, resume=True, progress=None, speed_limit_kbps=0):
+        data = self.read_stream(rel).read()
+        part = Path(str(local_path) + ".twinport-part")
+        part.parent.mkdir(parents=True, exist_ok=True)
+        part.write_bytes(data)
+        os.replace(part, local_path)
+        return len(data)
+    def _verify_put(self, rel, data, multipart=False):
+        info = self.head(rel)
+        if info["size"] != len(data):
+            raise IOError(f"S3 傳後校驗失敗（大小）：{rel} 預期 {len(data)} 實際 {info['size']}")
+        etag = info["etag"]
+        # 單段 PUT 嘅 ETag 通常係內容 MD5；Multipart ETag 含 -段數，唔可當 MD5 比
+        if etag and "-" not in etag and re.fullmatch(r"[0-9a-fA-F]{32}", etag):
+            if etag.lower() != hashlib.md5(data).hexdigest():
+                raise IOError(f"S3 傳後校驗失敗（ETag/MD5）：{rel}")
+        return info
+    def write_stream(self, rel, stream, size, mtime=0, resume_offset=0):
+        rel = safe_remote_rel(rel)
+        data = stream.read()
+        threshold = max(1, int(self.site.multipart_threshold_mb or 16)) * 1024 * 1024
+        if self.site.multipart and len(data) > threshold:
+            return self._multipart_put(rel, data)
+        self._request("PUT", self._url_for_key(self._key(rel)), data=data)
+        self._verify_put(rel, data)
+        return len(data)
+    def _multipart_put(self, rel, data):
+        key = self._key(rel); url = self._url_for_key(key)
+        _st, _h, body = self._request("POST", url, query={"uploads": ""}, data=b"")
+        root = ET.fromstring(body)
+        upload_id = ""
+        for el in root.iter():
+            if el.tag.rsplit("}", 1)[-1] == "UploadId":
+                upload_id = el.text or ""; break
+        if not upload_id:
+            raise S3Error("S3 Multipart 建立失敗：回覆冇 UploadId。")
+        part_size = max(1024, int(self.part_size_bytes))
+        parts = []
+        try:
+            for i in range(0, len(data), part_size):
+                chunk = data[i:i + part_size]
+                number = len(parts) + 1
+                _st, headers, _b = self._request(
+                    "PUT", url, query={"partNumber": str(number), "uploadId": upload_id},
+                    data=chunk)
+                etag = (headers.get("etag", "") or "").strip('"')
+                if not etag:
+                    raise S3Error(f"S3 Multipart 第 {number} 段冇回傳 ETag。")
+                parts.append((number, etag))
+            complete = ("<CompleteMultipartUpload>" + "".join(
+                f"<Part><PartNumber>{n}</PartNumber><ETag>\"{e}\"</ETag></Part>"
+                for n, e in parts) + "</CompleteMultipartUpload>").encode("utf-8")
+            self._request("POST", url, query={"uploadId": upload_id}, data=complete,
+                          extra_headers={"content-type": "application/xml"})
+        except Exception:
+            try:
+                self._request("DELETE", url, query={"uploadId": upload_id})
+            except Exception:
+                pass
+            raise
+        self._verify_put(rel, data, multipart=True)
+        return len(data)
+    def delete(self, rel):
+        self._request("DELETE", self._url_for_key(self._key(rel)))
+    def rename(self, src, dst):
+        src_key, dst_key = self._key(src), self._key(safe_remote_rel(dst))
+        copy_source = urllib.parse.quote(f"/{self.bucket}/{src_key}", safe="/-_.~")
+        self._request("PUT", self._url_for_key(dst_key), data=b"",
+                      extra_headers={"x-amz-copy-source": copy_source})
+        self.delete(src)
+    def mkdirs(self, rel):
+        return None   # S3 冇真資料夾，prefix 即路徑
+    def hash_of(self, rel):
+        return sha256_stream(self.read_stream(rel))
+
+# ---------- v1.1.0：區塊級 delta 本機複製 ----------
+def delta_plan(src_path, dst_path, block_size=256 * 1024):
+    """固定區塊雜湊比對（同 offset）：回傳變更／重用區塊統計，唔改任何檔案。"""
+    src_path, dst_path = Path(src_path), Path(dst_path)
+    block_size = max(4096, int(block_size))
+    src_size = src_path.stat().st_size
+    dst_size = dst_path.stat().st_size if dst_path.exists() else 0
+    changed, reused, blocks = 0, 0, 0
+    with open(src_path, "rb") as sf:
+        df = open(dst_path, "rb") if dst_path.exists() else None
+        try:
+            while True:
+                sblock = sf.read(block_size)
+                if not sblock:
+                    break
+                blocks += 1
+                dblock = df.read(block_size) if df else b""
+                if dblock == sblock:
+                    reused += len(sblock)
+                else:
+                    changed += len(sblock)
+        finally:
+            if df: df.close()
+    return {"src_size": src_size, "dst_size": dst_size, "block_size": block_size,
+            "blocks": blocks, "changed_bytes": changed, "reused_bytes": reused,
+            "saved_ratio": round(reused / src_size, 4) if src_size else 0.0}
+
+def _try_clone(src, dst):
+    """Copy-on-write clone（Linux FICLONE reflink）；唔支援回傳 False。"""
+    try:
+        import fcntl
+        with open(src, "rb") as sf, open(dst, "wb") as df:
+            fcntl.ioctl(df.fileno(), 0x40049409, sf.fileno())  # FICLONE
+        return True
+    except Exception:
+        try:
+            if Path(dst).exists():
+                Path(dst).unlink()
+        except OSError:
+            pass
+        return False
+
+def delta_copy_file(src_path, dst_path, block_size=256 * 1024, verify=True, fail_hook=None):
+    """大檔更新只寫變更區塊：CoW clone 舊檔做臨時檔 → 只覆寫變更區塊 →
+    全檔 SHA-256 校驗 → 原子取代。任何失敗／中斷都刪臨時檔，目標原封不動。
+    檔案系統唔支援 reflink 時誠實降級全複製（method 標示），結果仍然正確。"""
+    src_path, dst_path = Path(src_path), Path(dst_path)
+    block_size = max(4096, int(block_size))
+    plan = delta_plan(src_path, dst_path, block_size)
+    dst_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst_path.with_name(dst_path.name + ".twinport-delta-part")
+    method = "delta-clone"
+    physical_written = plan["changed_bytes"]
+    try:
+        cloned = dst_path.exists() and _try_clone(dst_path, tmp)
+        if not cloned:
+            method = "full-copy-fallback"
+            physical_written = plan["src_size"]
+            shutil.copyfile(src_path, tmp)
+        else:
+            with open(src_path, "rb") as sf, open(tmp, "r+b") as tf:
+                offset = 0
+                while True:
+                    sblock = sf.read(block_size)
+                    if not sblock:
+                        break
+                    tf.seek(offset)
+                    existing = tf.read(len(sblock))
+                    if existing != sblock:
+                        tf.seek(offset)
+                        tf.write(sblock)
+                    offset += len(sblock)
+                tf.truncate(plan["src_size"])
+                tf.flush(); os.fsync(tf.fileno())
+        if fail_hook is not None:
+            fail_hook()   # 測試注入中斷：目標必須原封不動
+        src_hash = sha256_file(src_path)
+        if verify and sha256_file(tmp) != src_hash:
+            raise IOError(f"delta 校驗失敗（SHA-256）：{dst_path.name}，已保留原檔。")
+        st = src_path.stat()
+        os.replace(tmp, dst_path)   # 原子取代
+        try: os.utime(dst_path, (st.st_atime, st.st_mtime))
+        except OSError: pass
+    except Exception:
+        try:
+            if tmp.exists(): tmp.unlink()
+        except OSError:
+            pass
+        raise
+    return {**plan, "method": method, "physical_written": physical_written,
+            "saved_bytes": max(0, plan["src_size"] - physical_written),
+            "sha256": src_hash}
+
+# ---------- v1.1.0：衝突處理中心 ----------
+CONFLICT_CHOICES = ("keep_left", "keep_right", "keep_both", "newer", "skip")
+
+def collect_conflicts(items, left_ep, right_ep):
+    """由計劃抽出衝突清單，附兩邊大小／時間，畀衝突中心逐項揀。"""
+    left_tree = right_tree = None
+    out = []
+    for item in items:
+        if item.category != "conflict" and item.action != "conflict":
+            continue
+        if left_tree is None:
+            try: left_tree = left_ep.list_tree()
+            except Exception: left_tree = {}
+            try: right_tree = right_ep.list_tree()
+            except Exception: right_tree = {}
+        l, r = left_tree.get(item.rel), right_tree.get(item.rel)
+        out.append({"rel": item.rel,
+                    "left_size": l.size if l else 0, "left_mtime": l.mtime if l else 0,
+                    "right_size": r.size if r else 0, "right_mtime": r.mtime if r else 0,
+                    "left_exists": bool(l), "right_exists": bool(r), "choice": ""})
+    return out
+
+def _conflict_effective_choice(entry, choice):
+    if choice == "newer":
+        if entry["left_exists"] and entry["right_exists"]:
+            if abs(entry["left_mtime"] - entry["right_mtime"]) <= 2.0:
+                return "keep_both"   # 時間太接近分唔到新舊，保留兩邊最安全
+            return "keep_left" if entry["left_mtime"] > entry["right_mtime"] else "keep_right"
+        return "keep_left" if entry["left_exists"] else "keep_right"
+    return choice
+
+def conflict_preview(conflicts, choices=None, default_choice="keep_both"):
+    """操作前預覽：逐項講明會做乜，唔改任何檔案。"""
+    choices = choices or {}
+    preview = []
+    for entry in conflicts:
+        choice = choices.get(entry["rel"], entry.get("choice") or default_choice)
+        if choice not in CONFLICT_CHOICES:
+            raise ValueError(f"未知衝突處理方式：{choice}")
+        effective = _conflict_effective_choice(entry, choice)
+        desc = {"keep_left": "保留左邊，右邊舊版入版本保留後被覆蓋",
+                "keep_right": "保留右邊，左邊舊版入版本保留後被覆蓋",
+                "keep_both": "保留兩邊：右邊改名做衝突副本，左邊複製過去",
+                "skip": "今次唔處理，兩邊原封不動"}[effective]
+        preview.append({"rel": entry["rel"], "choice": choice,
+                        "effective": effective, "description": desc})
+    return preview
+
+def _conflict_undo_path(state_dir):
+    return Path(state_dir) / "conflict-undo.json"
+
+def _load_conflict_undo(state_dir):
+    try:
+        return json.loads(_conflict_undo_path(state_dir).read_text(encoding="utf-8"))
+    except Exception:
+        return []
+
+def resolve_conflicts(job, left_ep, right_ep, conflicts, choices=None,
+                      default_choice="keep_both", state_dir=None, dry_run=False):
+    """批量套用衝突規則；覆蓋前入版本保留，寫 Undo 紀錄可還原。"""
+    preview = conflict_preview(conflicts, choices, default_choice)
+    if dry_run:
+        return {"dry_run": True, "preview": preview, "done": [], "failed": []}
+    stamp = version_stamp()
+    result = {"dry_run": False, "preview": preview, "done": [], "failed": [], "undo_ids": []}
+    undo_records = _load_conflict_undo(state_dir) if state_dir else []
+    for step in preview:
+        rel, effective = step["rel"], step["effective"]
+        record = {"id": f"{stamp}-{len(undo_records) + 1}", "at": now_iso(),
+                  "job": job.name, "rel": rel, "choice": step["choice"],
+                  "effective": effective, "overwritten_side": "",
+                  "overwritten_version": "", "conflict_copy": ""}
+        try:
+            if effective == "skip":
+                pass
+            elif effective == "keep_left":
+                if right_ep.exists(rel):
+                    record["overwritten_side"] = "right"
+                    record["overwritten_version"] = move_to_versions(right_ep, rel, stamp)
+                if left_ep.exists(rel):
+                    _copy_with_retry(left_ep, right_ep, rel, job)
+            elif effective == "keep_right":
+                if left_ep.exists(rel):
+                    record["overwritten_side"] = "left"
+                    record["overwritten_version"] = move_to_versions(left_ep, rel, stamp)
+                if right_ep.exists(rel):
+                    _copy_with_retry(right_ep, left_ep, rel, job)
+            elif effective == "keep_both":
+                conflict_rel = _conflict_name(rel)
+                if right_ep.exists(rel):
+                    right_ep.rename(rel, conflict_rel)
+                    record["conflict_copy"] = conflict_rel
+                if left_ep.exists(rel):
+                    _copy_with_retry(left_ep, right_ep, rel, job)
+            result["done"].append(step)
+            if effective != "skip":
+                undo_records.append(record)
+                result["undo_ids"].append(record["id"])
+        except Exception as e:
+            result["failed"].append({"rel": rel, "error": sec.redact(str(e))})
+    if state_dir and result["undo_ids"]:
+        write_json_0600(_conflict_undo_path(state_dir), undo_records[-200:])
+        append_history(state_dir, {"job": job.name, "kind": "conflict_resolve",
+                                   "done": len(result["done"]), "failed": result["failed"]})
+    return result
+
+def undo_conflict(state_dir, undo_id, left_ep, right_ep):
+    """還原一次衝突處理：現版入版本保留，被覆蓋舊版搬返原位。"""
+    records = _load_conflict_undo(state_dir)
+    record = next((r for r in records if r.get("id") == undo_id), None)
+    if not record:
+        raise KeyError(f"搵唔到 Undo 紀錄：{undo_id}")
+    rel = record["rel"]
+    stamp = version_stamp()
+    if record.get("overwritten_version"):
+        ep = right_ep if record["overwritten_side"] == "right" else left_ep
+        if ep.exists(rel):
+            move_to_versions(ep, rel, stamp)
+        ep.rename(record["overwritten_version"], rel)
+    elif record.get("conflict_copy"):
+        # keep_both 還原：左邊複製版入版本保留，衝突副本搬返原名
+        if right_ep.exists(rel):
+            move_to_versions(right_ep, rel, stamp)
+        if right_ep.exists(record["conflict_copy"]):
+            right_ep.rename(record["conflict_copy"], rel)
+    records = [r for r in records if r.get("id") != undo_id]
+    write_json_0600(_conflict_undo_path(state_dir), records)
+    return {"undone": undo_id, "rel": rel}
+
+# ---------- v1.1.0：同步健康分＋執行前預檢 ----------
+def health_verdict(score):
+    """一般模式一句講清安唔安全執行。"""
+    if score >= 90:
+        return "✅ 安全，可以執行。"
+    if score >= 70:
+        return "🟡 大致安全，請先睇清下面提示再執行。"
+    if score >= 40:
+        return "🟠 有風險，建議處理提示事項先執行。"
+    return "🛑 唔安全，唔好執行住，請先處理紅色事項。"
+
+def preflight(job, left_ep, right_ep, items=None, snapshot=None, now=None,
+              disk_usage_fn=None, clock_skew_sec=None):
+    """執行前預檢＋健康分 0-100（透明扣分項）。唔改任何檔案。"""
+    now = time.time() if now is None else now
+    checks = []
+    def add(name, status, deduct, detail):
+        checks.append({"name": name, "status": status,
+                       "deduct": deduct if status != "pass" else 0, "detail": detail})
+    left_tree = right_tree = None
+    try:
+        left_tree = left_ep.list_tree()
+        add("來源可達", "pass", 0, f"左邊 {len(left_tree)} 個檔案")
+    except Exception as e:
+        add("來源可達", "fail", 40, f"左邊讀唔到：{sec.redact(str(e))}")
+    try:
+        right_tree = right_ep.list_tree()
+        add("目的地可達", "pass", 0, f"右邊 {len(right_tree)} 個檔案")
+    except Exception as e:
+        add("目的地可達", "fail", 40, f"右邊讀唔到：{sec.redact(str(e))}")
+    if items is None and left_tree is not None and right_tree is not None:
+        try:
+            items, _w = build_plan(job, left_ep, right_ep, snapshot=snapshot)
+        except Exception as e:
+            items = []
+            add("計劃建立", "fail", 30, f"建立唔到計劃：{sec.redact(str(e))}")
+    items = items or []
+    selected = [i for i in items if i.selected]
+    copy_bytes = sum(i.size for i in selected if i.action in ("copy_lr", "copy_rl"))
+    deletes = [i for i in selected if i.action in ("delete_l", "delete_r")]
+    overwrites = [i for i in selected if i.category == "update"]
+    conflicts = [i for i in selected if i.category == "conflict"]
+    total_existing = max(1, len(left_tree or {}) + len(right_tree or {}))
+    # 大量刪除／覆蓋風險
+    del_ratio = len(deletes) / total_existing
+    if deletes and (len(deletes) > job.mass_delete_count or del_ratio > job.mass_delete_ratio):
+        add("大量刪除風險", "fail", 25,
+            f"會刪 {len(deletes)} 個檔案（佔 {del_ratio:.0%}），超過安全門檻，要明確確認")
+    elif deletes:
+        add("大量刪除風險", "warn", 5, f"會刪 {len(deletes)} 個檔案（有版本保留可還原）"
+            if job.versioning else f"會刪 {len(deletes)} 個檔案，而且未開版本保留")
+    else:
+        add("大量刪除風險", "pass", 0, "今次唔刪檔案")
+    ow_ratio = len(overwrites) / total_existing
+    if overwrites and (len(overwrites) > job.mass_overwrite_count or ow_ratio > job.mass_overwrite_ratio):
+        add("大量覆蓋風險", "warn", 15, f"會覆蓋 {len(overwrites)} 個檔案（佔 {ow_ratio:.0%}）")
+    if conflicts:
+        add("衝突檔案", "warn", 10, f"{len(conflicts)} 個衝突，建議去衝突處理中心逐項揀")
+    # 來源變空／驟降
+    if snapshot and left_tree is not None:
+        ok, msg = sec.source_health_check(len(left_tree), len(snapshot))
+        add("來源健康", "pass" if ok else "fail", 0 if ok else 30,
+            "來源檔案數正常" if ok else msg)
+    elif left_tree is not None and not left_tree and right_tree:
+        add("來源健康", "warn", 15, "來源係空嘅但目的地有檔案；鏡像會刪走目的地檔案，請核對方向")
+    # 剩餘空間（本機目的地先估到；遠端誠實標示估唔到）
+    if getattr(right_ep, "is_local", False):
+        root = Path(right_ep.root)
+        probe = root if root.exists() else root.parent
+        try:
+            usage = (disk_usage_fn or shutil.disk_usage)(probe)
+            free = usage.free
+            if copy_bytes > free:
+                add("剩餘空間", "fail", 30,
+                    f"要寫入 {human_size(copy_bytes)}，但只剩 {human_size(free)}，唔夠位")
+            elif copy_bytes > free * 0.8:
+                add("剩餘空間", "warn", 10,
+                    f"要寫入 {human_size(copy_bytes)}，剩 {human_size(free)}，比較緊張")
+            else:
+                add("剩餘空間", "pass", 0,
+                    f"要寫入 {human_size(copy_bytes)}，剩 {human_size(free)}，足夠")
+        except Exception as e:
+            add("剩餘空間", "warn", 5, f"估唔到剩餘空間：{sec.redact(str(e))}")
+        writable = os.access(root, os.W_OK) if root.exists() else os.access(probe, os.W_OK)
+        add("目的地權限", "pass" if writable else "fail", 0 if writable else 25,
+            "目的地可寫入" if writable else "目的地唯讀或冇寫入權限")
+    else:
+        add("剩餘空間", "warn", 3, "遠端目的地估唔到剩餘空間，執行時會即時報告失敗項")
+    # 時鐘偏差：檔案時間去到未來，或外來量度偏差
+    skew = clock_skew_sec
+    if skew is None:
+        future = [e.mtime - now for tree in (left_tree, right_tree)
+                  for e in (tree or {}).values() if e.mtime > now + 300]
+        skew = max(future) if future else 0
+    if abs(skew) > 300:
+        add("時鐘偏差", "warn", 10,
+            f"偵測到約 {abs(skew):.0f} 秒時鐘偏差，時間比較可能唔準，建議用雜湊比較")
+    else:
+        add("時鐘偏差", "pass", 0, "冇明顯時鐘偏差")
+    # 明文協定／設定
+    for ep, side in ((left_ep, "左邊"), (right_ep, "右邊")):
+        site = getattr(ep, "site", None)
+        if site is not None and site.plain_warning():
+            add("傳輸加密", "warn", 10, f"{side}用明文協定／HTTP，密碼同檔案冇加密")
+    if not job.versioning:
+        add("版本保留", "warn", 8, "未開版本保留，覆蓋／刪除後冇得還原")
+    if not job.verify:
+        add("傳後校驗", "warn", 5, "未開傳後校驗，傳輸損壞可能發現唔到")
+    score = max(0, 100 - sum(c["deduct"] for c in checks))
+    return {"score": score, "verdict": health_verdict(score), "checks": checks,
+            "estimates": {"copy_bytes": copy_bytes, "delete_count": len(deletes),
+                          "overwrite_count": len(overwrites),
+                          "conflict_count": len(conflicts),
+                          "selected_count": len(selected)},
+            "safe_to_run": score >= 70 and not any(c["status"] == "fail" for c in checks)}
+
+def preflight_report_text(report):
+    lines = [f"健康分：{report['score']}/100　{report['verdict']}"]
+    icon = {"pass": "✅", "warn": "🟡", "fail": "🛑"}
+    for c in report["checks"]:
+        deduct = f"（-{c['deduct']}）" if c["deduct"] else ""
+        lines.append(f"{icon[c['status']]} {c['name']}{deduct}：{c['detail']}")
+    est = report["estimates"]
+    lines.append(f"預計寫入 {human_size(est['copy_bytes'])}、刪除 {est['delete_count']} 個、"
+                 f"覆蓋 {est['overwrite_count']} 個、衝突 {est['conflict_count']} 個。")
+    return "\n".join(lines)
+
+# ---------- v1.1.0：FTP/FTPS 伺服器能力探測 ----------
+def parse_feat_response(text):
+    """解析 FEAT 回覆做能力 dict。"""
+    upper = str(text).upper()
+    return {
+        "mlsd": "MLSD" in upper or "MLST" in upper,
+        "rest_stream": "REST STREAM" in upper or bool(re.search(r"\bREST\b", upper)),
+        "utf8": "UTF8" in upper,
+        "tls": "AUTH TLS" in upper or "AUTH SSL" in upper,
+        "size": bool(re.search(r"(?m)^\s*SIZE\b", upper)) or " SIZE" in upper,
+        "mdtm": "MDTM" in upper,
+        "epsv": "EPSV" in upper,
+        "chmod_site": "SITE CHMOD" in upper,
+        "hash": bool(re.search(r"\b(HASH|XCRC|XMD5|XSHA1|XSHA256)\b", upper)),
+    }
+
+def probe_ftp_capabilities(endpoint_or_ftp, protocol=""):
+    """連線後探測 MLSD/REST/UTF8/TLS 等能力，畀誠實降級策略。
+    接受 FTPEndpoint 或已連線 ftp 物件（mock 可注入）。"""
+    ftp = endpoint_or_ftp
+    site = getattr(endpoint_or_ftp, "site", None)
+    if site is not None:
+        protocol = protocol or site.protocol
+        ftp = endpoint_or_ftp.connect()
+    raw_feat, syst = "", ""
+    try:
+        raw_feat = ftp.sendcmd("FEAT") or ""
+    except Exception as e:
+        raw_feat = ""
+        feat_error = sec.redact(str(e))
+    else:
+        feat_error = ""
+    try:
+        syst = ftp.sendcmd("SYST") or ""
+    except Exception:
+        syst = ""
+    caps = parse_feat_response(raw_feat)
+    notes, strategy = [], {}
+    strategy["listing"] = "MLSD" if caps["mlsd"] else "LIST"
+    if not caps["mlsd"]:
+        notes.append("伺服器唔支援 MLSD，已自動降級用 LIST 解析（時間／大小準確度較低）。")
+    strategy["resume"] = bool(caps["rest_stream"])
+    if not caps["rest_stream"]:
+        notes.append("伺服器唔支援 REST 續傳，中斷後要由頭傳過（會誠實提示，唔扮續傳）。")
+    strategy["encoding"] = "UTF-8" if caps["utf8"] else "伺服器預設編碼"
+    if not caps["utf8"]:
+        notes.append("伺服器未宣告 UTF8，中文檔名可能亂碼，請先用細檔測試。")
+    encrypted = protocol in ("ftps", "ftps_implicit")
+    strategy["encrypted"] = encrypted
+    if caps["tls"] and not encrypted:
+        notes.append("伺服器支援 AUTH TLS，建議改用 FTPS 加密連線。")
+    if not encrypted and protocol == "ftp":
+        notes.append("而家係明文 FTP，密碼同檔案冇加密。")
+    if not caps["hash"]:
+        notes.append("伺服器冇宣告 HASH/XCRC，遠端校驗只做到大小（本機端仍做 SHA-256）。")
+    return {"protocol": protocol, "system": syst.strip(),
+            "capabilities": caps, "strategy": strategy, "notes": notes,
+            "feat_error": feat_error,
+            "raw_feat": sec.redact(raw_feat)[:2000]}
+
+def ftp_capability_report_text(report):
+    caps = report["capabilities"]
+    yn = lambda v: "✅" if v else "❌"
+    lines = [f"伺服器能力探測（{report['protocol'] or 'ftp'}）{report['system']}",
+             f"{yn(caps['mlsd'])} MLSD 目錄列表　{yn(caps['rest_stream'])} REST 續傳　"
+             f"{yn(caps['utf8'])} UTF8 中文檔名　{yn(caps['tls'])} TLS 加密",
+             f"{yn(caps['size'])} SIZE　{yn(caps['mdtm'])} MDTM 時間　"
+             f"{yn(caps['chmod_site'])} SITE CHMOD　{yn(caps['hash'])} HASH 校驗",
+             f"策略：列表用 {report['strategy']['listing']}、"
+             f"續傳{'可用' if report['strategy']['resume'] else '唔可用（中斷由頭傳）'}、"
+             f"編碼 {report['strategy']['encoding']}"]
+    lines += [f"💡 {n}" for n in report["notes"]]
+    if report["feat_error"]:
+        lines.append(f"⚠ FEAT 探測失敗（{report['feat_error']}），已用保守策略。")
+    return "\n".join(lines)

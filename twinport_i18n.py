@@ -46,6 +46,16 @@ STRINGS = {
  "conflict_note":"兩邊都改過同一檔案，已保留衝突副本，唔會靜靜雞覆蓋。",
  "sftp_fingerprint":"SFTP 主機指紋","fingerprint_changed":"警告：主機指紋同上次唔同，可能係伺服器換咗或有人冒充，請先核實。",
  "diagnose":"失敗診斷","duplicate_report":"重複檔案／空間報告","manifest":"校驗清單",
+ "health_check":"健康預檢","health_score":"健康分","conflict_center":"衝突處理中心",
+ "keep_left":"保留左邊","keep_right":"保留右邊","keep_both":"保留兩邊","keep_newer":"保留較新者",
+ "apply_rule":"批量套用規則","undo":"還原上一步（Undo）","s3_cloud":"S3 相容雲端",
+ "s3_bucket":"Bucket","s3_region":"Region","s3_endpoint":"Endpoint（預設 HTTPS）",
+ "s3_access_key":"Access Key（只存工作階段）","s3_secret_key":"Secret Key（只存工作階段，永不存檔）",
+ "s3_multipart":"大檔分段上載（Multipart）","delta_copy":"區塊級 delta（大檔只寫變更部分）",
+ "ftp_probe":"伺服器能力探測","safe_to_run":"安全，可以執行","run_with_care":"大致安全，請睇清提示",
+ "not_safe":"唔安全，唔好執行住","preflight":"執行前預檢","saved_writes":"節省寫入",
+ "cloud_unverified":"真雲端未驗證：請先用細檔測試連線","http_warn":"警告：HTTP 未加密，建議改用 HTTPS",
+
 },
 "zh-Hans": {
  "app_name":"双向档站 TwinPort Sync Pro","tagline":"同步、备份、FTP 传输，一站搞定",
@@ -89,6 +99,16 @@ STRINGS = {
  "conflict_note":"两边都改过同一文件，已保留冲突副本，不会静悄悄覆盖。",
  "sftp_fingerprint":"SFTP 主机指纹","fingerprint_changed":"警告：主机指纹和上次不同，可能是服务器换了或有人冒充，请先核实。",
  "diagnose":"失败诊断","duplicate_report":"重复文件／空间报告","manifest":"校验清单",
+ "health_check":"健康预检","health_score":"健康分","conflict_center":"冲突处理中心",
+ "keep_left":"保留左边","keep_right":"保留右边","keep_both":"保留两边","keep_newer":"保留较新者",
+ "apply_rule":"批量套用规则","undo":"还原上一步（Undo）","s3_cloud":"S3 相容云端",
+ "s3_bucket":"Bucket","s3_region":"Region","s3_endpoint":"Endpoint（默认 HTTPS）",
+ "s3_access_key":"Access Key（只存工作阶段）","s3_secret_key":"Secret Key（只存工作阶段，永不存档）",
+ "s3_multipart":"大文件分段上传（Multipart）","delta_copy":"区块级 delta（大文件只写变更部分）",
+ "ftp_probe":"服务器能力探测","safe_to_run":"安全，可以执行","run_with_care":"大致安全，请看清提示",
+ "not_safe":"不安全，先不要执行","preflight":"执行前预检","saved_writes":"节省写入",
+ "cloud_unverified":"真云端未验证：请先用小文件测试连接","http_warn":"警告：HTTP 未加密，建议改用 HTTPS",
+
 },
 "en": {
  "app_name":"TwinPort Sync Pro","tagline":"Sync, backup and FTP transfer in one place",
@@ -132,6 +152,16 @@ STRINGS = {
  "conflict_note":"Both sides changed the same file. A conflict copy was kept; nothing was silently overwritten.",
  "sftp_fingerprint":"SFTP host fingerprint","fingerprint_changed":"Warning: the host fingerprint changed. The server may have changed or be impersonated; verify first.",
  "diagnose":"Failure diagnosis","duplicate_report":"Duplicate / space report","manifest":"Checksum manifest",
+ "health_check":"Health preflight","health_score":"Health score","conflict_center":"Conflict centre",
+ "keep_left":"Keep left","keep_right":"Keep right","keep_both":"Keep both","keep_newer":"Keep newer",
+ "apply_rule":"Apply rule to all","undo":"Undo last resolution","s3_cloud":"S3-compatible cloud",
+ "s3_bucket":"Bucket","s3_region":"Region","s3_endpoint":"Endpoint (HTTPS by default)",
+ "s3_access_key":"Access Key (session only)","s3_secret_key":"Secret Key (session only, never saved)",
+ "s3_multipart":"Multipart upload for large files","delta_copy":"Block-level delta (write changed blocks only)",
+ "ftp_probe":"Server capability probe","safe_to_run":"Safe to run","run_with_care":"Mostly safe; read the notes first",
+ "not_safe":"Not safe; do not run yet","preflight":"Preflight check","saved_writes":"Writes saved",
+ "cloud_unverified":"Real cloud not yet verified: test with a small file first","http_warn":"Warning: HTTP is unencrypted; prefer HTTPS",
+
 }}
 
 def t(lang, key):

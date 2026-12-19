@@ -11,8 +11,13 @@ import twinport_core as core
 
 
 def _job_from_args(args):
-    return core.Job(name=getattr(args, "name", "CLI 工作"), left=args.left, right=args.right,
-                    mode=args.mode, compare=args.compare)
+    job = core.Job(name=getattr(args, "name", "CLI 工作"), left=args.left, right=args.right,
+                   mode=args.mode, compare=args.compare)
+    if getattr(args, "conflict_policy", ""):
+        job.conflict_policy = args.conflict_policy
+    if getattr(args, "no_delta", False):
+        job.use_delta = False
+    return job
 
 
 def _print_plan(items, warnings):
@@ -40,8 +45,13 @@ def main(argv=None):
         p.add_argument("--compare", choices=["time_size", "hash", "size"], default="time_size")
         p.add_argument("--name", default="CLI 工作")
         p.add_argument("--state-dir", default=str(core.default_state_dir()))
+        p.add_argument("--conflict-policy", default="",
+                       choices=["", "copy", "keep_left", "keep_right", "keep_both", "newer"],
+                       help="衝突處理：copy=保留副本（預設）")
+        p.add_argument("--no-delta", action="store_true", help="停用區塊級 delta")
 
     p = sub.add_parser("compare", help="預覽比較（唔改檔案）"); add_sync_args(p)
+    p = sub.add_parser("health", help="執行前預檢＋健康分（唔改檔案）"); add_sync_args(p)
     p = sub.add_parser("sync", help="執行同步")
     add_sync_args(p)
     p.add_argument("--dry-run", action="store_true")
@@ -57,7 +67,7 @@ def main(argv=None):
 
     p = sub.add_parser("ftp", help="FTP/FTPS/SFTP/WebDAV")
     ftp_sub = p.add_subparsers(dest="ftp_cmd", required=True)
-    for name in ("ls", "upload", "download"):
+    for name in ("ls", "upload", "download", "probe"):
         pf = ftp_sub.add_parser(name)
         pf.add_argument("url", help="例如 ftps://user@host/path（禁止喺 URL 放密碼；用環境變數 TWINPORT_PASSWORD 或互動提示）")
         if name != "ls":
@@ -90,13 +100,22 @@ def main(argv=None):
 
     args = parser.parse_args(argv)
     try:
-        if args.cmd in ("compare", "sync"):
+        if args.cmd in ("compare", "sync", "health"):
             job = _job_from_args(args)
             left = core.endpoint_from_spec(job.left)
             right = core.endpoint_from_spec(job.right)
             snap = core.load_snapshot(args.state_dir, job.name)
             items, warnings = core.build_plan(job, left, right, snapshot=snap or None)
             _print_plan(items, warnings)
+            if args.cmd == "health":
+                report = core.preflight(job, left, right, items=items, snapshot=snap or None)
+                print(core.preflight_report_text(report))
+                conflicts = core.collect_conflicts(items, left, right)
+                if conflicts:
+                    print("衝突處理中心預覽（預設保留兩邊）：")
+                    for step in core.conflict_preview(conflicts):
+                        print(f"  • {step['rel']}：{step['description']}")
+                return 0 if report["safe_to_run"] else 3
             if args.cmd == "compare" or getattr(args, "dry_run", False):
                 print("（預覽模式，冇改任何檔案）")
                 return 0
@@ -140,6 +159,16 @@ def main(argv=None):
                 if parsed.port: netloc += f":{parsed.port}"
                 url = urllib.parse.urlunparse(parsed._replace(netloc=netloc))
             ep = core.endpoint_from_spec(url)
+            if args.ftp_cmd == "probe":
+                if isinstance(ep, core.FTPEndpoint):
+                    print(core.ftp_capability_report_text(core.probe_ftp_capabilities(ep)))
+                elif isinstance(ep, core.S3Endpoint):
+                    tree = ep.list_tree()
+                    print(f"S3 bucket {ep.bucket}（{ep.region}）：{len(tree)} 個物件")
+                    print("憑證只存工作階段／環境變數；真雲端連線以今次結果為準。")
+                else:
+                    print("probe 只支援 FTP/FTPS/S3 端點。")
+                return 0
             if args.ftp_cmd == "ls":
                 if hasattr(ep, "list_dir"):
                     for e in ep.list_dir(""):

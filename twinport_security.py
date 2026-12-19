@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 
 # ---------- Redaction ----------
 _URL_CRED = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://[^/@\s:]+:)[^/@\s]+(@)")
-_KV_SECRET = re.compile(r"(?i)\b(password|passwd|api[_-]?key|token|secret|authorization)\b\s*[:=]\s*\S+")
+_KV_SECRET = re.compile(r"(?i)\b(password|passwd|api[_-]?key|access[_-]?key|secret[_-]?key|session[_-]?token|token|secret|authorization)\b\s*[:=]\s*\S+")
 _BEARER = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._\-]+")
 
 def redact(text, home=None, mask_paths=False):
@@ -34,7 +34,7 @@ def redact_obj(obj, mask_paths=False):
     if isinstance(obj, dict):
         out = {}
         for k, v in obj.items():
-            if k.lower() in ("password", "passwd", "api_key", "apikey", "key", "token", "secret"):
+            if k.lower() in ("password", "passwd", "api_key", "apikey", "key", "token", "secret", "secret_key", "access_key", "session_token") or k.lower().endswith("secret_key"):
                 continue
             out[k] = redact_obj(v, mask_paths)
         return out

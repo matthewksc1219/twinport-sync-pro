@@ -135,7 +135,7 @@ class TwinPortApp(tk.Tk):
         self.notebook = ttk.Notebook(self.advanced)
         self.notebook.pack(fill="both", expand=True)
         self._tab_sync(); self._tab_ftp(); self._tab_queue()
-        self._tab_schedule(); self._tab_history(); self._tab_settings()
+        self._tab_health(); self._tab_schedule(); self._tab_history(); self._tab_settings()
 
     def _tab_sync(self):
         tab = tk.Frame(self.notebook, padx=16, pady=14)
@@ -189,7 +189,7 @@ class TwinPortApp(tk.Tk):
             tk.Label(conn, text=label, font=self.font(0.95)).grid(row=0, column=c, sticky="w", padx=4)
             if var is None:
                 ttk.Combobox(conn, textvariable=self.ftp_proto, state="readonly", width=13,
-                             values=["ftp","ftps","ftps_implicit","sftp","webdav","webdavs"]).grid(row=1, column=c, padx=4)
+                             values=["ftp","ftps","ftps_implicit","sftp","webdav","webdavs","s3"]).grid(row=1, column=c, padx=4)
             else:
                 tk.Entry(conn, textvariable=var, font=self.font(0.95), width=16,
                          show="•" if var is self.ftp_pass else "").grid(row=1, column=c, padx=4)
@@ -212,7 +212,8 @@ class TwinPortApp(tk.Tk):
                           (self.L("download"), self.download_selected),
                           (self.L("site_manager"), self.site_manager_gui),
                           (self.L("import_sites"), self.import_sites_gui),
-                          (self.L("compare_dirs"), self.compare_dirs_gui)]:
+                          (self.L("compare_dirs"), self.compare_dirs_gui),
+                          (self.L("ftp_probe"), self.probe_ftp_gui)]:
             tk.Button(btns, text=text, font=self.font(0.95), padx=12, pady=7, command=cmd).pack(side="left", padx=4)
         cap, cap_note = sec.remember_capability()
         tk.Label(tab, text="密碼預設只存工作階段。" + cap_note, font=self.font(0.9),
@@ -221,6 +222,110 @@ class TwinPortApp(tk.Tk):
         self.ftp_log.pack(fill="x", pady=6)
         self.refresh_local_list()
 
+    def _tab_health(self):
+        tab = tk.Frame(self.notebook, padx=16, pady=14)
+        self.notebook.add(tab, text=self.L("health_check"))
+        tk.Label(tab, text=self.L("conflict_center") + "／" + self.L("preflight"),
+                 font=self.font(1.15, True)).pack(anchor="w", pady=6)
+        tk.Label(tab, text="用進階同步分頁嘅左／右路徑（或 site:名稱、s3://bucket/前綴）做預檢；"
+                           "衝突逐項預覽後批量套用規則，覆蓋前入版本保留，可 Undo。",
+                 font=self.font(), wraplength=920, justify="left").pack(anchor="w", pady=4)
+        self.health_text = tk.Text(tab, height=18, font=self.font(0.95), wrap="word")
+        self.health_text.pack(fill="both", expand=True, pady=8)
+        self.conflict_choice = tk.StringVar(value="keep_both")
+        row = tk.Frame(tab); row.pack(fill="x", pady=4)
+        for val, key in [("keep_left","keep_left"),("keep_right","keep_right"),
+                         ("keep_both","keep_both"),("newer","keep_newer")]:
+            tk.Radiobutton(row, text=self.L(key), variable=self.conflict_choice,
+                           value=val, font=self.font()).pack(side="left", padx=8)
+        btns = tk.Frame(tab); btns.pack(fill="x", pady=6)
+        for text, cmd in [(self.L("preflight"), self.preflight_gui),
+                          (self.L("preview"), self.conflict_preview_gui),
+                          (self.L("apply_rule"), self.conflict_apply_gui),
+                          (self.L("undo"), self.conflict_undo_gui)]:
+            tk.Button(btns, text=text, font=self.font(), padx=16, pady=9,
+                      command=cmd).pack(side="left", padx=5)
+        self.last_undo_ids = []
+    def _health_endpoints(self):
+        job = self._job_from_advanced()
+        if not job.left:
+            job.left, job.right = self.src_var.get(), self.dst_var.get()
+        left = core.endpoint_from_spec(job.left, self.sites.sites)
+        right = core.endpoint_from_spec(job.right, self.sites.sites)
+        return job, left, right
+    def preflight_gui(self):
+        try:
+            job, left, right = self._health_endpoints()
+            snap = core.load_snapshot(self.state_dir, job.name)
+            items, _w = core.build_plan(job, left, right, snapshot=snap or None)
+            self.current_plan, self.current_job = items, job
+            report = core.preflight(job, left, right, items=items, snapshot=snap or None)
+            self.health_text.delete("1.0", "end")
+            self.health_text.insert("1.0", core.preflight_report_text(report))
+        except Exception as e:
+            messagebox.showerror(self.L("failed"), sec.redact(str(e)))
+    def conflict_preview_gui(self):
+        try:
+            job, left, right = self._health_endpoints()
+            if not self.current_plan:
+                self.preflight_gui()
+            conflicts = core.collect_conflicts(self.current_plan, left, right)
+            self.health_text.delete("1.0", "end")
+            if not conflicts:
+                self.health_text.insert("1.0", "冇衝突檔案。")
+                return
+            for step in core.conflict_preview(conflicts, default_choice=self.conflict_choice.get()):
+                self.health_text.insert("end", f"• {step['rel']}：{step['description']}\n")
+        except Exception as e:
+            messagebox.showerror(self.L("failed"), sec.redact(str(e)))
+    def conflict_apply_gui(self):
+        try:
+            job, left, right = self._health_endpoints()
+            if not self.current_plan:
+                self.preflight_gui()
+            conflicts = core.collect_conflicts(self.current_plan, left, right)
+            if not conflicts:
+                messagebox.showinfo(self.L("conflict_center"), "冇衝突檔案。"); return
+            if not messagebox.askyesno(self.L("conflict_center"),
+                                       "按所揀規則處理全部衝突？覆蓋前會入版本保留，可 Undo。"):
+                return
+            result = core.resolve_conflicts(job, left, right, conflicts,
+                                            default_choice=self.conflict_choice.get(),
+                                            state_dir=self.state_dir)
+            self.last_undo_ids = result["undo_ids"]
+            self.health_text.delete("1.0", "end")
+            self.health_text.insert("1.0", f"完成 {len(result['done'])} 項，"
+                                           f"失敗 {len(result['failed'])} 項。\n")
+            for f in result["failed"]:
+                self.health_text.insert("end", f"🛑 {f['rel']}：{f['error']}\n")
+            self.refresh_history()
+        except Exception as e:
+            messagebox.showerror(self.L("failed"), sec.redact(str(e)))
+    def conflict_undo_gui(self):
+        try:
+            if not self.last_undo_ids:
+                messagebox.showinfo(self.L("undo"), "今次工作階段未有可 Undo 嘅衝突處理。"); return
+            _job, left, right = self._health_endpoints()
+            for undo_id in reversed(self.last_undo_ids):
+                core.undo_conflict(self.state_dir, undo_id, left, right)
+            self.last_undo_ids = []
+            self.health_text.insert("end", "已 Undo，還原被覆蓋版本。\n")
+        except Exception as e:
+            messagebox.showerror(self.L("failed"), sec.redact(str(e)))
+    def probe_ftp_gui(self):
+        if not self.ftp_ep:
+            messagebox.showinfo(self.L("ftp_probe"), "請先連線。"); return
+        try:
+            if isinstance(self.ftp_ep, core.FTPEndpoint):
+                text = core.ftp_capability_report_text(core.probe_ftp_capabilities(self.ftp_ep))
+            elif isinstance(self.ftp_ep, core.S3Endpoint):
+                text = (f"S3 bucket {self.ftp_ep.bucket}（{self.ftp_ep.region}）："
+                        f"{len(self.ftp_ep.list_tree())} 個物件。\n" + self.L("cloud_unverified"))
+            else:
+                text = "能力探測只支援 FTP/FTPS/S3。"
+            self.ftp_log.insert("end", text + "\n")
+        except Exception as e:
+            self.ftp_log.insert("end", f"探測失敗：{sec.redact(str(e))}\n")
     def _tab_queue(self):
         tab = tk.Frame(self.notebook, padx=16, pady=14)
         self.notebook.add(tab, text=self.L("queue"))
@@ -380,6 +485,9 @@ class TwinPortApp(tk.Tk):
             items, warnings = core.build_plan(job, left, right, snapshot=snap or None)
             self.current_plan, self.current_job = items, job
             self._render_plan(self.plan_text, items, warnings)
+            report = core.preflight(job, left, right, items=items, snapshot=snap or None)
+            self.plan_text.insert("1.0", f"{self.L('health_score')} {report['score']}/100　"
+                                         f"{report['verdict']}\n\n")
         except Exception as e:
             messagebox.showerror(self.L("failed"), str(e))
     def run_general(self):
@@ -468,8 +576,12 @@ class TwinPortApp(tk.Tk):
         except Exception as e:
             self.local_list.insert("end", str(e))
     def connect_ftp(self):
-        site = core.Site(name="快速連線", protocol=self.ftp_proto.get(), host=self.ftp_host.get(),
+        proto = self.ftp_proto.get()
+        site = core.Site(name="快速連線", protocol=proto, host=self.ftp_host.get(),
                          port=int(self.ftp_port.get() or 0), username=self.ftp_user.get(),
+                         bucket=self.ftp_host.get() if proto == "s3" else "",
+                         access_key=self.ftp_user.get() if proto == "s3" else "",
+                         secret_key=self.ftp_pass.get() if proto == "s3" else "",
                          password=self.ftp_pass.get())
         self.ftp_warn.configure(text=self.L("plain_ftp_warn") if site.plain_warning() else "")
         if site.plain_warning() and not messagebox.askyesno("保安警告", self.L("plain_ftp_warn") + "\n\n仍然連線？"):
