@@ -48,3 +48,23 @@ All core features work without a key.
 - Cannot connect: check protocol/host/port/passive mode; FTPS and SFTP differ.
 - WebDAV blocked: server CORS may block browsers; use the desktop app.
 - Slow sync: hash compare is most accurate but slower; use time+size daily.
+
+## New in v1.1.0
+- **S3-compatible cloud**: choose protocol s3, set bucket/region/endpoint
+  (HTTPS by default). Access/Secret keys live in the session only, are never
+  saved, and are excluded from exports. Local-to-S3 mirror/update, multipart
+  uploads for large files, and ETag verification are supported. Real cloud
+  services are not yet verified; test with a small file first. HTTP endpoints
+  trigger a plaintext warning.
+- **Block-level delta**: large local updates write only changed blocks,
+  verified by full-file SHA-256 before an atomic replace; interruptions never
+  corrupt the target. Reports show bytes saved.
+- **Conflict centre** (Advanced mode, Health tab): keep left/right/both/newer
+  per file or as a batch rule, with preview and Undo.
+- **Health preflight**: reachability, space, deletion risk, clock skew and
+  permissions scored 0-100 with transparent deductions; Simple mode shows a
+  one-line safe-to-run verdict.
+- **FTP capability probe**: MLSD/REST/UTF8/TLS support after connecting, with
+  honest downgrade notes (for example, no resume support).
+- **WebApp**: health checklist, conflict guidance and S3 settings
+  import/export (secrets excluded); full S3 sync and delta run on desktop.
