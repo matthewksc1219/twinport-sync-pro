@@ -84,7 +84,6 @@ class TwinPortApp(tk.Tk):
         lang_menu.bind("<<ComboboxSelected>>", self._change_lang)
         self.body = tk.Frame(self)
         self.body.pack(fill="both", expand=True)
-        self.ad_lbl = tk.Label(self, text=self.L("ad_demo"), font=self.font(0.85), pady=6)
         self._build_general()
         self._build_advanced()
         self.status = tk.Label(self, text="", font=self.font(0.95), anchor="w", padx=18, pady=8)
@@ -403,10 +402,6 @@ class TwinPortApp(tk.Tk):
             except Exception: pass
         for lbl in (self.title_lbl, self.tag_lbl, self.status):
             lbl.configure(bg=bg, fg=fg)
-        if self.settings.ad_visible():
-            self.ad_lbl.pack(fill="x", before=self.status)
-        else:
-            self.ad_lbl.pack_forget()
     def _apply_font(self):
         self.settings.font_scale = self.font_var.get(); self.save_settings()
         self.status.configure(text="字體大小已記住，重新開啟程式後全面套用。")

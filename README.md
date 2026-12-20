@@ -1,4 +1,8 @@
-# 雙向檔站 TwinPort Sync Pro v1.1.0
+# 雙向檔站 TwinPort Sync Pro v1.1.1
+
+冇廣告版、免費、任何人都可以用。
+无广告版、免费、任何人都可以使用。
+Ad-free and free for everyone to use.
 
 同步、備份、FTP 傳輸一站搞掂。類似 FreeFileSync + FileZilla，另加 iPad WebApp
 同桌面 iPad 控制台。工作名，正式商標／域名／社交未查核。
@@ -32,3 +36,7 @@ S3 access/secret 只存工作階段或保險庫，匯出剔除；endpoint 預設
 - 測試：`python3 -m unittest discover -s tests` + `node --test tests/webapp.test.mjs`
 - 一鍵流水線：`python3 scripts/automate.py`
 - 文件：docs/zh-Hant、docs/zh-Hans、docs/en；產品比較 docs/PRODUCT_COMPARISON.md
+
+## 授權
+
+MIT License 開源，冇廣告版、免費、任何人都可以用。見 [LICENSE](LICENSE)。

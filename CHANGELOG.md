@@ -1,4 +1,6 @@
 # Changelog
+## 1.1.1 (2026-12-19)
+- 冇廣告版（Kenny 2026-12-19 定案）：移除桌面版同 WebApp 廣告示範位、ads_enabled/paid 設定同 ad_visible/adVisible 邏輯，唔賣廣告，全部功能開放任何人使用；舊設定檔殘留欄位自動忽略。
 ## 1.1.0 (2026-12-19)
 - S3 相容雲端原生支援：標準庫 SigV4 簽名（零第三方依賴）、ListObjectsV2 分頁、
   上載／下載／刪除／改名（Copy）、Multipart 分段上載、傳後 ETag/大小校驗；

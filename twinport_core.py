@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 import twinport_security as sec
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 APP_NAME = "雙向檔站 TwinPort Sync Pro"
 VERSION_DIR = ".twinport-versions"
 STATE_DIR_NAME = ".twinport"
@@ -1661,21 +1661,14 @@ def ai_test_connection(slot, opener=None):
     except Exception as e:
         return {"ok": False, "error": str(e), "fallback": "已降級用本機規則建議，核心功能唔受影響。"}
 
-# ---------- 設定／廣告架構 ----------
+# ---------- 設定 ----------
 @dataclass
 class AppSettings:
     language: str = "zh-Hant"; mode: str = "general"     # general advanced
     font_scale: str = "normal"                          # normal large xlarge
     high_contrast: bool = False; focus_mode: bool = False
-    church_mode: bool = False; paid: bool = False
-    ads_enabled: bool = False                           # v1 預設關閉，只係架構／示範位
+    church_mode: bool = False
     first_run_done: bool = False
-    def ad_visible(self):
-        if self.church_mode or self.paid or self.focus_mode:
-            return False
-        if self.font_scale == "xlarge":     # 長者特大字模式自動隱藏
-            return False
-        return self.ads_enabled
     def to_dict(self): return asdict(self)
     @classmethod
     def from_dict(cls, d):
