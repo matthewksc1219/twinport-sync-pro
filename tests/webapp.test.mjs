@@ -3,7 +3,7 @@ import assert from "node:assert";
 import {readFileSync} from "node:fs";
 import {checkI18n, classify, planStats, findDuplicates, manifestText, verifyManifest,
         sha256Hex, escapeHtml, stripSecrets, redact, parseFileZilla, parseFreeFileSync,
-        adVisible, desktopJobFile, healthPreflight, conflictEntries, conflictPreview,
+        desktopJobFile, healthPreflight, conflictEntries, conflictPreview,
         s3SiteConfig, parseS3Sites} from "../webapp/core.js";
 
 test("三語完整性", () => assert.deepEqual(checkI18n(), []));
@@ -72,10 +72,11 @@ test("FreeFileSync 匯入", () => {
 test("桌面工作檔剔除密碼", () => {
   assert.equal(desktopJobFile([{name:"j",password:"x"}]).includes('"x"'), false);
 });
-test("廣告規則", () => {
-  assert.equal(adVisible({adsEnabled:true}), true);
-  assert.equal(adVisible({adsEnabled:true, churchMode:true}), false);
-  assert.equal(adVisible({}), false);
+test("冇廣告版：無廣告位/AdSense/去廣告開關", () => {
+  const html = readFileSync(new URL("../webapp/index.html", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../webapp/app.js", import.meta.url), "utf8");
+  assert.equal(html.includes('id="adSlot"'), false);
+  assert.equal(/adsense|adVisible|adsEnabled|廣告示範|示範位|去廣告/i.test(html + app), false);
 });
 test("CSP 嚴格且無外部資源", () => {
   const html = readFileSync(new URL("../webapp/index.html", import.meta.url), "utf8");

@@ -647,13 +647,12 @@ class TestScheduleWatchAI(TmpCase):
     def test_ai_local_advice(self):
         items = [core.PlanItem("delete_r", "a", 1, category="delete")]
         self.assertTrue(any("刪" in a for a in core.ai_local_advice(items)))
-    def test_ads_rules(self):
-        s = core.AppSettings(ads_enabled=True)
-        self.assertTrue(s.ad_visible())
-        s.church_mode = True; self.assertFalse(s.ad_visible())
-        s.church_mode = False; s.focus_mode = True; self.assertFalse(s.ad_visible())
-        s.focus_mode = False; s.paid = True; self.assertFalse(s.ad_visible())
-        self.assertFalse(core.AppSettings().ad_visible())  # v1 預設關閉
+    def test_no_ads(self):
+        # 冇廣告版：無廣告設定/去廣告開關，舊設定檔嘅殘留欄位會被忽略
+        s = core.AppSettings.from_dict({"ads_enabled": True, "paid": True})
+        self.assertFalse(hasattr(s, "ads_enabled"))
+        self.assertFalse(hasattr(s, "paid"))
+        self.assertFalse(hasattr(s, "ad_visible"))
     def test_duplicate_report(self):
         self.write(self.left, "a.txt", "same"); self.write(self.left, "b.txt", "same")
         report = core.duplicate_report(self.left)
