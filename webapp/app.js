@@ -1,5 +1,5 @@
 import {t, classify, planStats, findDuplicates, manifestText, sha256Hex,
-        parseFileZilla, parseFreeFileSync, stripSecrets, escapeHtml, adVisible,
+        parseFileZilla, parseFreeFileSync, stripSecrets, escapeHtml,
         desktopJobFile, redact, healthPreflight, conflictEntries, conflictPreview,
         s3SiteConfig, parseS3Sites} from "./core.js";
 
@@ -8,7 +8,6 @@ const settings = JSON.parse(localStorage.getItem("twinport-settings") || "{}");
 settings.lang = settings.lang || "zh-Hant";
 settings.mode = settings.mode || "general";
 settings.fontScale = settings.fontScale || "normal";
-settings.adsEnabled = false; // v1 預設關閉，只係示範位架構
 let jobs = JSON.parse(localStorage.getItem("twinport-jobs") || "[]");
 let sites = JSON.parse(localStorage.getItem("twinport-sites") || "[]");
 let leftEntries = [], rightEntries = [], lastPlan = [];
@@ -45,8 +44,6 @@ function applyI18n(){
   $("exportConflictBtn").textContent = L("export_plan");
   $("exportS3Btn").textContent = L("export_s3");
   [...$("conflictChoice").options].forEach(o => o.textContent = L(o.value === "newer" ? "keep_newer" : o.value));
-  $("adSlot").textContent = L("ad_demo");
-  $("adSlot").classList.toggle("hidden", !adVisible(settings));
   document.body.className = `font-${settings.fontScale}` +
     (settings.highContrast ? " high-contrast" : "") + (settings.focusMode ? " focus" : "");
   $("langSel").value = settings.lang;

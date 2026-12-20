@@ -33,7 +33,6 @@ label{display:block;margin:14px 0}
 label.check{display:flex;gap:12px;align-items:center;min-height:52px}
 label.check input{width:26px;height:26px}
 .install-steps{font-size:1.15em;font-weight:700;padding:16px;background:var(--warn);border-radius:14px}
-.ad{margin:0 28px 28px;padding:16px;text-align:center;border:1px dashed var(--border);border-radius:14px;color:var(--muted)}
 .file-btn input{display:none}
 :focus-visible{outline:4px solid var(--accent2);outline-offset:2px}
 @media (max-width:820px){main{grid-template-columns:1fr;padding:10px 16px 30px}

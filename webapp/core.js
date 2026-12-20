@@ -10,7 +10,7 @@ export const STRINGS = {
  new:"新增",update:"更新",delete:"刪除",same:"相同",conflict:"衝突",skip:"略過",
  connect:"連線",upload:"上載",download:"下載",host:"主機網址",username:"用戶名",password:"密碼（只存今次工作階段）",
  language:"語言",font:"字體",high_contrast:"高對比",focus:"專注模式",church:"教會／機構模式（永不賣廣告）",
- export_desktop:"匯出桌面工作檔",import_config:"匯入設定",ai:"AI 助手（可選）",ad_demo:"廣告示範位（未接真廣告）",
+ export_desktop:"匯出桌面工作檔",import_config:"匯入設定",ai:"AI 助手（可選）",
  cors_note:"如果連唔到，可能係伺服器 CORS 設定阻擋瀏覽器。請改用桌面版或桌面控制台，唔好繞過瀏覽器保安。",
  storage:"儲存空間",backup_reminder:"記得定期匯出備份設定檔。",done:"完成",health:"健康預檢",health_score:"健康分",conflict_center:"衝突處理中心",keep_left:"保留左邊",keep_right:"保留右邊",keep_both:"保留兩邊",keep_newer:"保留較新者",s3_cloud:"S3 相容雲端設定",s3_bucket:"Bucket",s3_region:"Region",s3_endpoint:"Endpoint（預設 HTTPS）",s3_access:"Access Key（只存工作階段）",s3_secret:"Secret Key（只存工作階段，匯出剔除）",export_s3:"匯出 S3 設定（不含 secret）",safe_run:"安全，可以執行",care_run:"大致安全，請睇清提示",unsafe_run:"唔安全，唔好執行住",check_source:"來源檔案",check_delete:"刪除風險",check_conflict:"衝突檔案",check_space:"空間估算",delta_note:"區塊級 delta 同完整同步喺桌面版執行；WebApp 幫你預檢同匯出計劃。"},
 "zh-Hans": {app_name:"双向档站 TwinPort Sync Pro",tagline:"iPad 上比较、检查、导出计划；完整同步交桌面版",
@@ -22,7 +22,7 @@ export const STRINGS = {
  new:"新增",update:"更新",delete:"删除",same:"相同",conflict:"冲突",skip:"略过",
  connect:"连接",upload:"上传",download:"下载",host:"主机网址",username:"用户名",password:"密码（只存今次工作阶段）",
  language:"语言",font:"字体",high_contrast:"高对比",focus:"专注模式",church:"教会／机构模式（永不卖广告）",
- export_desktop:"导出桌面工作档",import_config:"导入设置",ai:"AI 助手（可选）",ad_demo:"广告示范位（未接真广告）",
+ export_desktop:"导出桌面工作档",import_config:"导入设置",ai:"AI 助手（可选）",
  cors_note:"如果连不到，可能是服务器 CORS 设置阻挡浏览器。请改用桌面版或桌面控制台，不要绕过浏览器保安。",
  storage:"储存空间",backup_reminder:"记得定期导出备份设置档。",done:"完成",health:"健康预检",health_score:"健康分",conflict_center:"冲突处理中心",keep_left:"保留左边",keep_right:"保留右边",keep_both:"保留两边",keep_newer:"保留较新者",s3_cloud:"S3 相容云端设置",s3_bucket:"Bucket",s3_region:"Region",s3_endpoint:"Endpoint（默认 HTTPS）",s3_access:"Access Key（只存工作阶段）",s3_secret:"Secret Key（只存工作阶段，导出剔除）",export_s3:"导出 S3 设置（不含 secret）",safe_run:"安全，可以执行",care_run:"大致安全，请看清提示",unsafe_run:"不安全，先不要执行",check_source:"来源文件",check_delete:"删除风险",check_conflict:"冲突文件",check_space:"空间估算",delta_note:"区块级 delta 与完整同步在桌面版执行；WebApp 帮你预检并导出计划。"},
 "en": {app_name:"TwinPort Sync Pro",tagline:"Compare, check and export plans on iPad; full sync runs on desktop",
@@ -34,7 +34,7 @@ export const STRINGS = {
  new:"New",update:"Update",delete:"Delete",same:"Same",conflict:"Conflict",skip:"Skipped",
  connect:"Connect",upload:"Upload",download:"Download",host:"Host URL",username:"Username",password:"Password (this session only)",
  language:"Language",font:"Font",high_contrast:"High contrast",focus:"Focus mode",church:"Church / organisation mode (never shows ads)",
- export_desktop:"Export desktop job file",import_config:"Import settings",ai:"AI assistant (optional)",ad_demo:"Ad placeholder (no real ads)",
+ export_desktop:"Export desktop job file",import_config:"Import settings",ai:"AI assistant (optional)",
  cors_note:"If connection fails, the server CORS policy may block browsers. Use the desktop app or console; do not bypass browser security.",
  storage:"Storage",backup_reminder:"Export a backup of your settings regularly.",done:"Done",health:"Health preflight",health_score:"Health score",conflict_center:"Conflict centre",keep_left:"Keep left",keep_right:"Keep right",keep_both:"Keep both",keep_newer:"Keep newer",s3_cloud:"S3-compatible cloud settings",s3_bucket:"Bucket",s3_region:"Region",s3_endpoint:"Endpoint (HTTPS by default)",s3_access:"Access Key (session only)",s3_secret:"Secret Key (session only, excluded from export)",export_s3:"Export S3 settings (no secret)",safe_run:"Safe to run",care_run:"Mostly safe; read the notes first",unsafe_run:"Not safe; do not run yet",check_source:"Source files",check_delete:"Deletion risk",check_conflict:"Conflict files",check_space:"Space estimate",delta_note:"Block-level delta and full sync run on desktop; the WebApp helps you preflight and export the plan."}};
 
@@ -158,11 +158,6 @@ export function parseFreeFileSync(text){
     if (left && right) jobs.push({name:`匯入工作 ${jobs.length+1}`, left, right, mode});
   }
   return jobs;
-}
-export function adVisible(settings){
-  if (!settings.adsEnabled || settings.churchMode || settings.paid || settings.focusMode) return false;
-  if (settings.fontScale === "xlarge") return false;
-  return true;
 }
 export function desktopJobFile(jobs){
   return JSON.stringify(stripSecrets(jobs), null, 2);
